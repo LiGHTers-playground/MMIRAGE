@@ -88,8 +88,8 @@ before sharding.
 The combined dataset is split into `num_shards` non-overlapping slices.
 Only the slice corresponding to `shard_id` is processed.
 
-This means if you run `mmirage run` locally with `num_shards: 4`, it processes
-only shard 0 by default (or the shard specified with `--shard-id`).
+In local mode, `mmirage run` processes every shard, one after the other
+(`--shard-id N` processes only shard `N`).
 On SLURM, each array task runs with a different `shard_id`, so all shards are
 processed in parallel.
 
@@ -215,7 +215,7 @@ reading state files.
 
 | Mode | How shards run | Orchestrator |
 |---|---|---|
-| `local` | Runs a single shard locally (defaults to shard 0; select with `--shard-id`) | Python CLI loop |
+| `local` | Runs every shard locally, one after the other (`--shard-id N` runs only shard `N`) | Python CLI loop |
 | `slurm` | sbatch array, one task per shard on dedicated nodes | Polls `squeue` |
 
 ---

@@ -17,6 +17,8 @@ from mmirage.shard_utils import (
     _save_dataset_atomic,
     _validate_input_dir,
     _validate_safe_output_dir,
+    read_status,
+    shard_state_dir,
 )
 
 logger = logging.getLogger(__name__)
@@ -178,9 +180,32 @@ def merge_input_dir(input_dir: str, output_dir: str) -> List[MergeReport]:
     return reports
 
 
+def assert_all_shards_succeeded(cfg: MMirageConfig) -> None:
+    """Raise unless every shard's status.json says ``success``.
+
+    Raises:
+        RuntimeError: Listing each shard that is missing, running or failed.
+    """
+    state_root = cfg.loading_params.get_state_root()
+    unfinished = {}
+    for shard_id in range(cfg.loading_params.get_num_shards()):
+        status = read_status(shard_state_dir(shard_id, state_root)).status
+        if status != "success":
+            unfinished[shard_id] = status
+    if unfinished:
+        detail = ", ".join(
+            f"{shard_id} ({status})" for shard_id, status in unfinished.items()
+        )
+        raise RuntimeError(
+            f"Not every shard succeeded: {detail}. Run the missing shards, or "
+            "pass --allow-partial to merge the shards that succeeded."
+        )
+
+
 def merge_from_config(
     cfg: MMirageConfig,
     output_root: Optional[str] = None,
+    allow_partial: bool = False,
 ) -> List[MergeReport]:
     """Merge shard outputs described in config.loading_params.datasets.
 
@@ -188,10 +213,21 @@ def merge_from_config(
         cfg: Loaded MMIRAGE config.
         output_root: Optional destination root. If omitted, each dataset writes
             into <dataset.output_dir>/merged.
+        allow_partial: Merge even if some shards did not succeed, instead of
+            raising.
 
     Returns:
         Merge reports for each dataset entry.
+
+    Raises:
+        RuntimeError: If a shard did not succeed and ``allow_partial`` is false.
     """
+    try:
+        assert_all_shards_succeeded(cfg)
+    except RuntimeError as exc:
+        if not allow_partial:
+            raise
+        logger.warning("Merging a partial dataset: %s", exc)
     reports: List[MergeReport] = []
     datasets = cfg.loading_params.datasets
     if not datasets:

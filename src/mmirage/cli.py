@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 from dataclasses import asdict
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from mmirage.cli_utils.runtime import (
     non_empty_path,
@@ -125,20 +125,26 @@ def launch_pipeline(
                     export_prompts_path=export_prompts_path,
                 )
 
-        initial_shard_id = cfg.loading_params.get_shard_id()
+        # Every shard, one after the other; retries then re-run the failed ones.
+        shard_ids: List[int] = list(range(cfg.loading_params.get_num_shards()))
         if not auto_retry:
-            exit_code = run_local(
-                config_path,
-                initial_shard_id,
-                collect_stats=collect_stats,
-                export_prompts_path=export_prompts_path,
-            )
-            if exit_code == 0:
-                logger.info("All shards completed successfully")
-            return exit_code
+            exit_codes = [
+                run_local(
+                    config_path,
+                    shard_id,
+                    collect_stats=collect_stats,
+                    export_prompts_path=export_prompts_path,
+                )
+                for shard_id in shard_ids
+            ]
+            failed = [shard_id for shard_id, rc in zip(shard_ids, exit_codes) if rc]
+            if failed:
+                logger.error("Shards failed: %s", ",".join(map(str, failed)))
+                return 1
+            logger.info("All shards completed successfully")
+            return 0
 
-        shard_ids: List[int] = [initial_shard_id]
-        attempts_by_shard = {initial_shard_id: 0}
+        attempts_by_shard: Dict[int, int] = {}
         state_root = cfg.loading_params.get_state_root()
         while True:
             run_exit_codes = {}
@@ -403,6 +409,11 @@ def build_argparser() -> argparse.ArgumentParser:
         default=None,
         help="batch_api configs only: JSONL file path for the merged batch results (required)",
     )
+    merge_parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Merge the shards that succeeded even if others are missing or failed",
+    )
     add_metadata_path_argument(merge_parser)
 
     merge_dir_parser = subparsers.add_parser(
@@ -523,7 +534,11 @@ def handle_run(args: argparse.Namespace, cfg: MMirageConfig, config_path: str) -
 
     if cfg.execution_params.merge:
         logger.info("Execution_params.merge is true; merging shard outputs")
-        reports = merge_from_config(cfg)
+        try:
+            reports = merge_from_config(cfg)
+        except RuntimeError as exc:
+            logger.error("%s", exc)
+            return 1
         log_merge_reports(reports)
 
     return 0
@@ -677,7 +692,13 @@ def handle_merge(
             return 1
         return collect_batches(cfg, args.output_path, args.metadata_path)
 
-    reports = merge_from_config(cfg, output_root=args.output_dir)
+    try:
+        reports = merge_from_config(
+            cfg, output_root=args.output_dir, allow_partial=args.allow_partial
+        )
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
     log_merge_reports(reports)
     return 0
 

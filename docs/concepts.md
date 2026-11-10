@@ -182,8 +182,8 @@ in the mapper itself.
 
 ## Execution modes
 
-- **`local`** — runs a single shard in the current Python environment (defaults to shard 0).
-  Use `mmirage run --shard-id N` to select a shard; use `--force-retry` (or `execution_params.retry: true`) to iterate over all shards locally.
+- **`local`** — runs every shard, one after the other, in the current Python environment.
+  Use `mmirage run --shard-id N` to run a single shard; with `--force-retry` (or `execution_params.retry: true`), failed shards are re-run.
 - **`slurm`** — MMIRAGE generates and submits an `sbatch` array job.
   Each array task processes one shard on a dedicated node.
 

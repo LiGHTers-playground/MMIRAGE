@@ -223,7 +223,6 @@ The `submit` command prints the sbatch script to logs at DEBUG level. Use `--log
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ImportError: No module named 'sglang'` | GPU extra not installed | `pip install -e ".[gpu]"` |
-| `Only shard 0 runs locally` | Local mode runs `loading_params.shard_id`, which defaults to `0` | Run `mmirage run --shard-id N` to pick a shard |
 | `FileNotFoundError` for EDF env | `edf_env` path does not exist | Remove `edf_env` from config or fix the path |
 
 ---

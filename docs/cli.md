@@ -31,7 +31,7 @@ mmirage run --config configs/config.yaml [--force-retry] [--shard-id N] [--stats
 | Flag | Description |
 |---|---|
 | `--force-retry` | Enable retry orchestration even if `execution_params.retry` is `false` |
-| `--shard-id N` | Run a single specific shard locally, ignoring the execution mode |
+| `--shard-id N` | Run only shard `N`, locally, ignoring the execution mode |
 | `--stats` | Enable GPU utilization and throughput collection during shard execution |
 | `--export-prompts PATH` | Dry-run for `batch_api` processors: write the provider-ready requests to `PATH` instead of submitting them — see [Dry run](batch_api.md#dry-run) |
 
@@ -106,15 +106,18 @@ mmirage retry --config configs/config.yaml [-y] [--stats]
 Merge shard outputs for all datasets listed in `loading_params.datasets`.
 
 ```bash
-mmirage merge --config configs/config.yaml [--output-root /path/to/merged]
+mmirage merge --config configs/config.yaml [--output-root /path/to/merged] [--allow-partial]
 mmirage merge --config configs/batch_config.yaml --output-path merged.jsonl [--metadata-path PATH ...]
 ```
 
 | Flag | Description |
 |---|---|
 | `--output-root PATH` | Root directory for merged outputs. MMIRAGE creates one subdirectory per dataset. If omitted, each dataset is merged into `<dataset.output_dir>/merged` |
+| `--allow-partial` | Merge the shards that succeeded even if others are missing, running or failed |
 | `--output-path PATH` | `batch_api` configs only: JSONL file for the merged batch results (**required**) |
 | `--metadata-path PATH [PATH ...]` | `batch_api` configs only: metadata receipt file(s). If omitted, receipts are resolved from each processor's `metadata_output_path` |
+
+`merge` first reads every shard's `status.json` and refuses, listing the shards concerned, unless they all succeeded; `--allow-partial` merges the successful shards anyway, with a warning. `mmirage run` applies the same check when `execution_params.merge` is true.
 
 For a config declaring a `batch_api` processor, `merge` retrieves the completed provider results and merges them by source index into `--output-path`, since the shards only hold submission placeholders — see [Batch API](batch_api.md).
 
@@ -134,6 +137,8 @@ mmirage merge-dir --input-dir /path/to/shards --output-dir /path/to/merged
 | `--output-dir PATH` | Output directory for the merged dataset(s) |
 
 If `shard_*` folders are present **directly** in `--input-dir`, MMIRAGE treats it as a single dataset and merges it there, ignoring nested internal folders such as `_pipeline_state`.
+
+`merge-dir` has no config, hence no state directory: unlike `merge`, it does not check that every shard succeeded.
 
 ---
 
