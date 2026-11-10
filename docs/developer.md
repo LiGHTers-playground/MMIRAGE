@@ -183,7 +183,7 @@ sphinx-build -b html -j auto . _build/html --keep-going
 |---|---|---|
 | `HF_TOKEN` | HuggingFace hub | Access token for gated/private models |
 | `HF_HOME` | HuggingFace hub | Local cache directory |
-| `SLURM_ARRAY_TASK_ID` | `LoadingParams` | Resolved as `shard_id` in SLURM jobs |
+| `SLURM_ARRAY_TASK_ID` | `mmirage.shard_process` | Shard id when `--shard-id` is not given |
 | `SLURM_GPUS_ON_NODE` | `SGLangServerArgs` | Auto-populates `tp_size` when not set |
 | `MMIRAGE_COLLECT_STATS` | `shard_process` | Set to `1` to enable GPU/throughput benchmarking |
 | `PYTHONPATH` | SLURM scripts | Injected by the generated sbatch script to point at `src/` |
@@ -223,7 +223,7 @@ The `submit` command prints the sbatch script to logs at DEBUG level. Use `--log
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ImportError: No module named 'sglang'` | GPU extra not installed | `pip install -e ".[gpu]"` |
-| `Only shard 0 runs locally` | `loading_params.shard_id: "$SLURM_ARRAY_TASK_ID"` falls back to `0` when the env var is unset | Set `loading_params.shard_id` explicitly, or run `mmirage run --shard-id N` when testing locally |
+| `Only shard 0 runs locally` | Local mode runs `loading_params.shard_id`, which defaults to `0` | Run `mmirage run --shard-id N` to pick a shard |
 | `FileNotFoundError` for EDF env | `edf_env` path does not exist | Remove `edf_env` from config or fix the path |
 
 ---

@@ -57,10 +57,9 @@ During loading:
 
 - `${ENV_VAR}` references in string values are expanded from the process environment.
 - The raw dict is validated and cast to typed dataclasses via `dacite`.
-- `shard_id` set to `"$SLURM_ARRAY_TASK_ID"` is resolved to the integer value
-  of that environment variable at load time. If the variable is unset, the
-  launcher falls back to `0`, but the shard worker (`mmirage.shard_process`)
-  stops with an error instead of silently processing shard 0.
+- The shard worker (`mmirage.shard_process`) takes its shard id from
+  `--shard-id`, then the `SLURM_ARRAY_TASK_ID` environment variable, then
+  `loading_params.shard_id`; with none of them, it stops with an error.
 - `num_shards >= 1`, `0 <= shard_id < num_shards` and `batch_size >= 1` are
   checked; invalid values raise an error.
 

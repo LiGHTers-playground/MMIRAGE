@@ -12,6 +12,9 @@ from mmirage.config.config import MMirageConfig, ProcessingParams
 from mmirage.config.loading import LoadingParams
 from mmirage.config.utils import load_mmirage_config
 
+# Keep in step with requires-python in pyproject.toml.
+REQUIRES_PYTHON = (3, 12)
+
 __all__ = [
     "MMirageConfig",
     "ProcessingParams",

@@ -8,11 +8,12 @@ import logging
 import os
 import sys
 import traceback
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from datasets import Dataset, DatasetDict, concatenate_datasets
 
 from mmirage.cli_utils.runtime import non_empty_path
+from mmirage.config.loading import LoadingParams
 from mmirage.config.utils import load_mmirage_config
 from mmirage.core.loader.base import DatasetLike
 from mmirage.core.loader.utils import load_datasets_from_configs
@@ -234,6 +235,48 @@ def _map_split(
     return concatenate_datasets([kept_ds, ds_processed], axis=1)
 
 
+def resolve_shard_id(
+    cli_value: Optional[int],
+    env: Dict[str, str],
+    loading_params: LoadingParams,
+) -> Tuple[int, str]:
+    """Pick this worker's shard id and say where it came from.
+
+    Order: ``--shard-id``, then the ``SLURM_ARRAY_TASK_ID`` environment
+    variable, then ``loading_params.shard_id`` (unless it named an
+    environment variable that was not set).
+
+    Raises:
+        ValueError: If no source gives a shard id, or the id is outside
+            ``[0, num_shards)``.
+    """
+    num_shards = loading_params.get_num_shards()
+    env_value = env.get("SLURM_ARRAY_TASK_ID", "").strip()
+    if cli_value is not None:
+        shard_id, source = cli_value, "--shard-id"
+    elif env_value:
+        try:
+            shard_id = int(env_value)
+        except ValueError:
+            raise ValueError(
+                f"SLURM_ARRAY_TASK_ID={env_value!r} is not an integer"
+            ) from None
+        source = "SLURM_ARRAY_TASK_ID"
+    elif not loading_params.is_shard_id_unresolved():
+        shard_id, source = loading_params.get_shard_id(), "config"
+    else:
+        raise ValueError(
+            "No shard id: pass --shard-id, set SLURM_ARRAY_TASK_ID, or give "
+            "loading_params.shard_id a value (it references an environment "
+            "variable that is not set in the worker)"
+        )
+    if not 0 <= shard_id < num_shards:
+        raise ValueError(
+            f"shard id {shard_id} from {source} is outside [0, {num_shards})"
+        )
+    return shard_id, source
+
+
 def main():
     """
     Process a single shard of the dataset.
@@ -252,6 +295,12 @@ def main():
         help="Directory or .jsonl path for exporting batch prompts instead of submitting them",
         default=None,
     )
+    ap.add_argument(
+        "--shard-id",
+        type=int,
+        default=None,
+        help="Shard to process. Defaults to SLURM_ARRAY_TASK_ID, then loading_params.shard_id.",
+    )
     args = ap.parse_args()
 
     cfg = load_mmirage_config(args.config)
@@ -259,21 +308,15 @@ def main():
     processing_params = cfg.processing_params
     datasets_config = loading_params.datasets
 
-    if loading_params.is_shard_id_unresolved():
-        raise ValueError(
-            "shard_id references an environment variable that is not set in the "
-            "worker (e.g. SLURM_ARRAY_TASK_ID)"
-        )
-
     if not datasets_config:
         raise ValueError("No datasets provided in config.loading_params.datasets")
 
-    shard_id = loading_params.get_shard_id()
+    shard_id, shard_id_source = resolve_shard_id(
+        args.shard_id, dict(os.environ), loading_params
+    )
+    logger.info(f"Processing shard {shard_id} (from {shard_id_source})")
     num_shards = loading_params.get_num_shards()
     last_shard_id = num_shards - 1
-
-    if not (0 <= shard_id < num_shards):
-        raise ValueError(f"Invalid shard_id={shard_id}, num_shards={num_shards}")
 
     state_dir = shard_state_dir(shard_id, loading_params.get_state_root())
 
@@ -310,7 +353,9 @@ def main():
         )
 
     try:
-        retry_count = _mark_running(state_dir, shard_id, datasets_config)
+        retry_count = _mark_running(
+            state_dir, shard_id, datasets_config, shard_id_source=shard_id_source
+        )
         logger.info(
             f"Starting shard {shard_id}/{last_shard_id} (attempt #{retry_count})"
         )

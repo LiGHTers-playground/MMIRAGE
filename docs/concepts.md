@@ -25,7 +25,7 @@ processed independently and in parallel.
 
 The total number of shards is set by `loading_params.num_shards`.
 Each shard is identified by a `shard_id` (0-indexed).
-On SLURM, `shard_id` is typically set to `$SLURM_ARRAY_TASK_ID` so that each
+On SLURM, each array task is passed its task id as `--shard-id`, so that each
 array task processes exactly one shard.
 
 The processed output of each shard is written to a separate `shard_<id>/`

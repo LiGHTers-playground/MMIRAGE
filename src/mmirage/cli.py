@@ -51,7 +51,7 @@ def run_local(
 
     Args:
         config_path: Absolute path to the MMIRAGE YAML config file.
-        shard_id: Optional shard id to inject via SLURM_ARRAY_TASK_ID.
+        shard_id: Optional shard id, passed to the worker as ``--shard-id``.
         collect_stats: If True, enable GPU utilization polling in the shard process.
         export_prompts_path: Optional file path for exporting batch prompts instead of submitting them.
     Returns:
@@ -71,9 +71,9 @@ def run_local(
     command = [sys.executable, "-m", "mmirage.shard_process", "--config", config_path]
     if export_prompts_path is not None:
         command.extend(["--export-prompts", export_prompts_path])
-    env = os.environ.copy()
     if shard_id is not None:
-        env["SLURM_ARRAY_TASK_ID"] = str(shard_id)
+        command.extend(["--shard-id", str(shard_id)])
+    env = os.environ.copy()
     if collect_stats:
         env["MMIRAGE_COLLECT_STATS"] = "1"
 

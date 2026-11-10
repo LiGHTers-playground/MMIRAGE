@@ -9,6 +9,7 @@ import subprocess
 import time
 from typing import List, Optional
 
+from mmirage import REQUIRES_PYTHON
 from mmirage.cli_utils.runtime import create_directories, expand_path, get_project_root
 from mmirage.config.config import MMirageConfig
 from mmirage.core.process.processors.image_gen.sglang_server import (
@@ -67,13 +68,17 @@ def build_sbatch_script(
     hf_home = _shell_path(cfg.execution_params.hf_home, project_root)
     state_root = _shell_path(cfg.loading_params.get_state_root(), project_root)
     src_root = os.path.join(project_root, "src")
-    shard_process_path = os.path.join(src_root, "mmirage", "shard_process.py")
 
-    lines = [
-        "#!/bin/bash",
-        "set -euo pipefail",
-        f"export PYTHONPATH={_bash_double_quote(src_root)}:${{PYTHONPATH:-}}",
-        f"export SHARD_PROCESS={_bash_double_quote(shard_process_path)}",
+    lines = ["#!/bin/bash", "set -euo pipefail"]
+    # A development checkout runs its own sources; an installed package needs nothing.
+    if os.path.isdir(os.path.join(src_root, "mmirage")):
+        logger.info("Compute nodes will import mmirage from %s", src_root)
+        lines.append(
+            f"export PYTHONPATH={_bash_double_quote(src_root)}:${{PYTHONPATH:-}}"
+        )
+    else:
+        logger.info("Compute nodes will import the installed mmirage package")
+    lines += [
         f"export HF_HOME={_bash_double_quote(hf_home)}",
         f"export MMIRAGE_CONFIG={_bash_double_quote(config_path)}",
     ]
@@ -106,13 +111,14 @@ def build_sbatch_script(
             f"srun_args+=(--reservation={shlex.quote(cfg.execution_params.reservation)})"
         )
 
+    min_python = ".".join(map(str, REQUIRES_PYTHON))
     python_setup = (
         "if command -v python3 >/dev/null 2>&1; then PYTHON_CMD=python3; "
         "elif command -v python >/dev/null 2>&1; then PYTHON_CMD=python; "
         'else echo "python3/python not found in PATH" >&2; exit 127; fi; '
         'echo "Using Python: ${PYTHON_CMD} ($(${PYTHON_CMD} --version 2>&1))"; '
-        '${PYTHON_CMD} -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 2)" '
-        '|| { echo "MMIRAGE requires Python >= 3.10 on compute nodes" >&2; exit 2; }; '
+        f'${{PYTHON_CMD}} -c "import sys; raise SystemExit(0 if sys.version_info >= {REQUIRES_PYTHON} else 2)" '
+        f'|| {{ echo "MMIRAGE requires Python >= {min_python} on compute nodes" >&2; exit 2; }}; '
     )
     if sglang is not None:
         lines.append(
@@ -126,7 +132,8 @@ def build_sbatch_script(
         lines.append(
             'srun "${srun_args[@]}" bash -c \''
             + python_setup
-            + 'exec ${PYTHON_CMD} "$SHARD_PROCESS" --config "$MMIRAGE_CONFIG"\''
+            + "exec ${PYTHON_CMD} -m mmirage.shard_process "
+            + '--config "$MMIRAGE_CONFIG" --shard-id "$SLURM_ARRAY_TASK_ID"\''
         )
         lines.append('echo "Shard ${SLURM_ARRAY_TASK_ID:-0} completed"')
     return "\n".join(lines) + "\n"

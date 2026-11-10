@@ -53,9 +53,9 @@ loading_params:
   # For SLURM, this determines the array job size.
   num_shards: 4
 
-  # Shard ID for this process (0-indexed).
-  # In SLURM array jobs, this is set automatically.
-  shard_id: "$SLURM_ARRAY_TASK_ID"
+  # Shard ID for this process (0-indexed), used only when nothing else names
+  # one: workers get theirs from --shard-id or SLURM_ARRAY_TASK_ID.
+  # shard_id: 0
 
   # Batch size for processing samples
   batch_size: 64

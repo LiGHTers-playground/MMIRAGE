@@ -252,6 +252,8 @@ class ShardStatus:
     status: str = "unknown"
     retry_count: int = 0
     shard_id: Optional[int] = None
+    # Where the worker got its shard id: "--shard-id", "SLURM_ARRAY_TASK_ID" or "config".
+    shard_id_source: Optional[str] = None
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     error: Optional[str] = None
@@ -296,6 +298,7 @@ class ShardStatus:
             status=str(data.get("status", "unknown")),
             retry_count=retry_count,
             shard_id=shard_id,
+            shard_id_source=data.get("shard_id_source"),
             started_at=data.get("started_at"),
             finished_at=data.get("finished_at"),
             error=data.get("error"),
@@ -314,6 +317,7 @@ class ShardStatus:
             "status": self.status,
             "retry_count": self.retry_count,
             "shard_id": self.shard_id,
+            "shard_id_source": self.shard_id_source,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
@@ -532,6 +536,7 @@ def _mark_running(
     state_dir: str,
     shard_id: int,
     datasets_config: List[BaseDataLoaderConfig],
+    shard_id_source: Optional[str] = None,
 ) -> int:
     """Mark shard as running and increment retry count."""
     prev = read_status(state_dir)
@@ -541,6 +546,7 @@ def _mark_running(
         status="running",
         retry_count=retry_count,
         shard_id=shard_id,
+        shard_id_source=shard_id_source,
         started_at=datetime.now().isoformat(),
         finished_at=None,
         error=None,

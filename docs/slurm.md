@@ -112,16 +112,18 @@ This combines all `shard_<id>/` directories under `output_dir` into
 
 ## Shard ID resolution
 
-In SLURM mode, set `loading_params.shard_id` to the SLURM array task ID:
+Each array task runs `python -m mmirage.shard_process --shard-id "$SLURM_ARRAY_TASK_ID"`,
+so every task processes its own slice without anything in the YAML. A worker
+takes its shard id from, in order: `--shard-id`, the `SLURM_ARRAY_TASK_ID`
+environment variable, then `loading_params.shard_id`. The id used, and where it
+came from, are logged and recorded in the shard's `status.json` (`shard_id_source`).
 
-```yaml
-loading_params:
-  num_shards: 16
-  shard_id: "$SLURM_ARRAY_TASK_ID"
-```
+`shard_id: "$SLURM_ARRAY_TASK_ID"` in older configs is still accepted, but no
+longer needed.
 
-MMIRAGE resolves `$SLURM_ARRAY_TASK_ID` from the environment at config load
-time, so each array task automatically processes the correct slice of the data.
+The job script runs the `mmirage` package installed on the compute nodes. When
+`project_root` is a source checkout (it has `src/mmirage/`), that source tree is
+put on `PYTHONPATH` instead.
 
 ---
 

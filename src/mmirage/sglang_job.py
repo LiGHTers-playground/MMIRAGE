@@ -63,13 +63,14 @@ def main() -> None:
     with shared_sglang_server(sglang), ExitStack() as stack:
         for shard_id in shard_ids:
             env = os.environ.copy()
-            env["SLURM_ARRAY_TASK_ID"] = str(shard_id)
             command = [
                 sys.executable,
                 "-m",
                 "mmirage.shard_process",
                 "--config",
                 args.config,
+                "--shard-id",
+                str(shard_id),
             ]
             stdout_path = report_dir / f"{log_prefix}_{shard_id}.out"
             stderr_path = report_dir / f"{log_prefix}_{shard_id}.err"
