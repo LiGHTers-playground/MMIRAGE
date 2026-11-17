@@ -393,6 +393,7 @@ def main():
                 stats=ShardStats(
                     rows_processed=0,
                     rows_written=0,
+                    rows_written_by_dataset=[0] * len(datasets_config),
                     rows_filtered=0,
                     rows_dropped_by_error=0,
                 ),
@@ -531,6 +532,9 @@ def main():
             stats = ShardStats(
                 rows_processed=shard_rows,
                 rows_written=rows_written,
+                rows_written_by_dataset=[
+                    _count_rows(ds) if ds is not None else 0 for ds in ds_processed_all
+                ],
                 rows_filtered=mapper.total_rows_filtered(),
                 rows_dropped_by_error=mapper.total_rows_dropped_by_error(),
                 gpu_util_mean=gpu_info["mean"],

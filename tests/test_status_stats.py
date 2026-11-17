@@ -18,7 +18,11 @@ def _write_success(state_root: str, shard_id: int, stats: ShardStats) -> None:
 
 def test_shard_stats_row_counts_round_trip():
     stats = ShardStats(
-        rows_processed=10, rows_written=7, rows_filtered=2, rows_dropped_by_error=1
+        rows_processed=10,
+        rows_written=7,
+        rows_written_by_dataset=[7, 0],
+        rows_filtered=2,
+        rows_dropped_by_error=1,
     )
     payload = stats.to_dict()
     assert payload["rows_processed"] == 10
@@ -30,6 +34,7 @@ def test_shard_stats_row_counts_round_trip():
     assert restored is not None
     assert restored.rows_processed == 10
     assert restored.rows_written == 7
+    assert restored.rows_written_by_dataset == [7, 0]
     assert restored.rows_filtered == 2
     assert restored.rows_dropped_by_error == 1
 
@@ -37,6 +42,7 @@ def test_shard_stats_row_counts_round_trip():
     assert partial is not None
     assert partial.rows_processed == 3
     assert partial.rows_written is None
+    assert partial.rows_written_by_dataset is None
     assert partial.rows_filtered is None
     assert partial.rows_dropped_by_error is None
 

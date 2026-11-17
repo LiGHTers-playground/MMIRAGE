@@ -42,6 +42,7 @@ class ShardStats:
     # rows_dropped_by_error: input rows dropped because the predicate raised.
     rows_processed: Optional[int] = None
     rows_written: Optional[int] = None
+    rows_written_by_dataset: Optional[List[int]] = None
     rows_filtered: Optional[int] = None
     rows_dropped_by_error: Optional[int] = None
     throughput_rows_per_sec: Optional[float] = None
@@ -80,6 +81,15 @@ class ShardStats:
             runtime_seconds=_opt_float(data.get("runtime_seconds")),
             rows_processed=_opt_int(data.get("rows_processed")),
             rows_written=_opt_int(data.get("rows_written")),
+            rows_written_by_dataset=(
+                data["rows_written_by_dataset"]
+                if isinstance(data.get("rows_written_by_dataset"), list)
+                and all(
+                    isinstance(n, int) and n >= 0
+                    for n in data["rows_written_by_dataset"]
+                )
+                else None
+            ),
             rows_filtered=_opt_int(data.get("rows_filtered")),
             rows_dropped_by_error=_opt_int(data.get("rows_dropped_by_error")),
             throughput_rows_per_sec=_opt_float(data.get("throughput_rows_per_sec")),
@@ -135,6 +145,7 @@ class ShardStats:
             else None,
             "rows_processed": self.rows_processed,
             "rows_written": self.rows_written,
+            "rows_written_by_dataset": self.rows_written_by_dataset,
             "rows_filtered": self.rows_filtered,
             "rows_dropped_by_error": self.rows_dropped_by_error,
             "throughput_rows_per_sec": self.throughput_rows_per_sec,

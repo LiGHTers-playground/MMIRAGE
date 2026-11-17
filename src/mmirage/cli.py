@@ -452,6 +452,9 @@ def build_argparser() -> argparse.ArgumentParser:
 def log_merge_reports(reports: List[MergeReport]) -> None:
     """Log merge summary for one or more datasets."""
     for report in reports:
+        if report.used_shards == 0:
+            logger.info("Dataset %s is empty; nothing merged", report.dataset_name)
+            continue
         skipped_total = report.skipped_invalid_dirs + report.skipped_zero_rows
         logger.info(
             "Merged dataset %s: shards=%d rows=%d output=%s skipped=%d "

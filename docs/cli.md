@@ -117,7 +117,7 @@ mmirage merge --config configs/batch_config.yaml --output-path merged.jsonl [--m
 | `--output-path PATH` | `batch_api` configs only: JSONL file for the merged batch results (**required**) |
 | `--metadata-path PATH [PATH ...]` | `batch_api` configs only: metadata receipt file(s). If omitted, receipts are resolved from each processor's `metadata_output_path` |
 
-`merge` first reads every shard's `status.json` and refuses, listing the shards concerned, unless they all succeeded; `--allow-partial` merges the successful shards anyway, with a warning. `mmirage run` applies the same check when `execution_params.merge` is true.
+`merge` first reads every shard's `status.json` and refuses, listing the shards concerned, unless they all succeeded; `--allow-partial` merges the successful shards anyway, with a warning. `mmirage run` applies the same check when `execution_params.merge` is true. Once every shard succeeded, a dataset with no `shard_*` folder is reported as empty and skipped only when every shard recorded 0 rows for it (for example, a filter step dropped them all); if a shard recorded rows for it, or has no per-dataset count, its outputs are missing and merge stops.
 
 For a config declaring a `batch_api` processor, `merge` retrieves the completed provider results and merges them by source index into `--output-path`, since the shards only hold submission placeholders — see [Batch API](batch_api.md).
 

@@ -11,6 +11,7 @@ from mmirage.config.config import MMirageConfig
 from mmirage.core.loader.base import DatasetLike
 from mmirage.shard_utils import (
     MergeReport,
+    _cleanup_old_shard_data,
     _count_rows,
     _dataset_dirs,
     _list_shard_dirs,
@@ -67,7 +68,9 @@ def _merge_shards(shard_dsets: List[DatasetLike]) -> DatasetLike:
     return concatenate_datasets([ds for ds in shard_dsets if isinstance(ds, Dataset)])
 
 
-def merge_dataset_dir(dataset_dir: str, output_dir: str) -> MergeReport:
+def merge_dataset_dir(
+    dataset_dir: str, output_dir: str, successful_shards: Optional[List[int]] = None
+) -> MergeReport:
     """Merge one dataset directory containing shard_* folders.
 
     Args:
@@ -85,6 +88,12 @@ def merge_dataset_dir(dataset_dir: str, output_dir: str) -> MergeReport:
     _validate_safe_output_dir(dataset_dir, normalized_output_dir)
 
     shard_dirs = _list_shard_dirs(dataset_dir)
+    if successful_shards is not None:
+        shard_dirs = [
+            path
+            for path in shard_dirs
+            if int(os.path.basename(path).removeprefix("shard_")) in successful_shards
+        ]
     if not shard_dirs:
         raise RuntimeError(
             f"No shard_* folders found in {dataset_dir}. "
@@ -222,16 +231,24 @@ def merge_from_config(
     Raises:
         RuntimeError: If a shard did not succeed and ``allow_partial`` is false.
     """
+    all_succeeded = True
     try:
         assert_all_shards_succeeded(cfg)
     except RuntimeError as exc:
         if not allow_partial:
             raise
+        all_succeeded = False
         logger.warning("Merging a partial dataset: %s", exc)
     reports: List[MergeReport] = []
     datasets = cfg.loading_params.datasets
     if not datasets:
         raise RuntimeError("No datasets configured in loading_params.datasets.")
+    state_root = cfg.loading_params.get_state_root()
+    successful_shards = [
+        shard_id
+        for shard_id in range(cfg.loading_params.get_num_shards())
+        if read_status(shard_state_dir(shard_id, state_root)).status == "success"
+    ]
 
     dataset_names = [
         os.path.basename(os.path.normpath(ds_config.output_dir)) or f"dataset_{index}"
@@ -252,9 +269,52 @@ def merge_from_config(
                 folder_name = f"{dataset_name}_{index}"
             output_dir = os.path.join(output_root, folder_name)
 
-        reports.append(merge_dataset_dir(dataset_dir, output_dir))
+        if all_succeeded and not _has_shard_dirs(dataset_dir, successful_shards):
+            for shard_id in successful_shards:
+                stats = read_status(shard_state_dir(shard_id, state_root)).stats
+                counts = stats.rows_written_by_dataset if stats else None
+                if counts is None or index >= len(counts):
+                    raise RuntimeError(
+                        f"Dataset {dataset_name}: shard outputs are missing "
+                        f"(shard {shard_id} has no row count for this dataset)."
+                    )
+                if counts[index] != 0:
+                    raise RuntimeError(
+                        f"Dataset {dataset_name}: shard outputs are missing "
+                        f"(shard {shard_id} wrote {counts[index]} rows)."
+                    )
+            _validate_safe_output_dir(dataset_dir, output_dir)
+            _cleanup_old_shard_data(output_dir)
+            logger.info(
+                "Dataset %s has no rows: every shard succeeded and wrote 0 rows "
+                "for it; nothing to merge.",
+                dataset_name,
+            )
+            reports.append(
+                MergeReport(
+                    dataset_name=dataset_name,
+                    input_dir=dataset_dir,
+                    output_dir="",
+                    used_shards=0,
+                    merged_rows=0,
+                    skipped_invalid_dirs=0,
+                    skipped_zero_rows=0,
+                )
+            )
+            continue
+
+        reports.append(merge_dataset_dir(dataset_dir, output_dir, successful_shards))
 
     return reports
+
+
+def _has_shard_dirs(dataset_dir: str, successful_shards: List[int]) -> bool:
+    """Whether ``dataset_dir`` holds a successful shard's folder."""
+    path = os.path.abspath(os.path.expandvars(os.path.expanduser(dataset_dir)))
+    return os.path.isdir(path) and any(
+        int(os.path.basename(shard).removeprefix("shard_")) in successful_shards
+        for shard in _list_shard_dirs(path)
+    )
 
 
 def main():
