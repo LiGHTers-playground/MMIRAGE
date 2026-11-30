@@ -78,11 +78,14 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             provider_cfg, allow_missing_credentials=bool(export_prompts_dir)
         )
         self._batch_request_counter = 0
-        self._global_row_offset = 0
-        # Shard positions of the next batch's rows, set by begin_batch when the
-        # mapper knows them (with a filter step); otherwise every row of the
-        # shard reaches this output and _global_row_offset counts them.
+        # Which dataset split is being mapped (set by begin_split), the split
+        # positions of the next batch's rows (set by begin_batch), and how many
+        # rows each output has seen in the split: the fallback positions when
+        # the processor is driven without the mapper.
+        self._dataset_idx = 0
+        self._split = ""
         self._batch_source_indices: Optional[List[int]] = None
+        self._rows_seen: Dict[str, int] = {}
         run_id = uuid.uuid4().hex[:6]
         export_prompts_path = self._resolve_export_prompts_path(
             export_prompts_dir,
@@ -186,8 +189,14 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
         return base_prompt, var_env.get_images()
 
     @override
+    def begin_split(self, dataset_idx: int, split: str) -> None:
+        """Record the dataset split whose rows the next batches belong to."""
+        self._dataset_idx = dataset_idx
+        self._split = split
+        self._rows_seen = {}
+
     def begin_batch(self, source_indices: List[int]) -> None:
-        """Record the shard positions of the next batch's rows."""
+        """Record the split positions of the next batch's rows."""
         self._batch_source_indices = list(source_indices)
 
     def batch_process_sample(
@@ -205,10 +214,12 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             The variable environments with a placeholder set for ``output_var``.
         """
         nb_samples = len(batch)
+        offset = self._rows_seen.get(output_var.name, 0)
         row_positions = self._batch_source_indices
         self._batch_source_indices = None
         if row_positions is None or len(row_positions) != nb_samples:
-            row_positions = [self._global_row_offset + i for i in range(nb_samples)]
+            # Not driven by the mapper: every row of the split reaches this output.
+            row_positions = [offset + i for i in range(nb_samples)]
         text_only_indices: List[int] = []
         multimodal_indices: List[int] = []
         index_to_custom_id: Dict[int, str] = {}
@@ -247,6 +258,9 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             self._text_orchestrator.add_requests(
                 requests=requests,
                 source_indices=source_indices,
+                dataset_idx=self._dataset_idx,
+                split=self._split,
+                output_name=output_var.name,
                 model_params_snapshot={
                     "output_name": output_var.name,
                     "output_type": output_var.output_type,
@@ -295,6 +309,9 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             self._multimodal_orchestrator.add_requests(
                 requests=requests,
                 source_indices=source_indices,
+                dataset_idx=self._dataset_idx,
+                split=self._split,
+                output_name=output_var.name,
                 model_params_snapshot={
                     "output_name": output_var.name,
                     "output_type": output_var.output_type,
@@ -308,7 +325,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             placeholder = f"__BATCH_SUBMITTED__:{unique_id}"
             placeholders.append(batch[i].with_variable(output_var.name, placeholder))
 
-        self._global_row_offset += nb_samples
+        self._rows_seen[output_var.name] = offset + nb_samples
 
         return placeholders
 

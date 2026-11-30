@@ -33,8 +33,8 @@ def test_receipts_point_at_the_rows_that_survived_the_filter(tmp_path, unit_prov
     )
     renderer = TemplateRenderer({"caption": "{{ caption }}"})
 
-    # Two batches of a split that starts at row 10 of the shard (earlier splits
-    # or datasets hold rows 0-9); the filter drops rows 11 and 13.
+    # Two batches of the second split of dataset 1; the filter drops rows 1 and 3.
+    mapper.begin_split(1, "test")
     for texts, indices in ((["a", "drop", "c"], [0, 1, 2]), (["drop", "e"], [3, 4])):
         shard_process.rewrite_batch(
             {"text": texts},
@@ -42,7 +42,6 @@ def test_receipts_point_at_the_rows_that_survived_the_filter(tmp_path, unit_prov
             mapper=mapper,
             renderer=renderer,
             kept=[],
-            row_offset=10,
         )
     mapper.finalize_processors()
 
@@ -51,9 +50,7 @@ def test_receipts_point_at_the_rows_that_survived_the_filter(tmp_path, unit_prov
         for path in sorted(tmp_path.glob("meta.*.jsonl"))
         for line in path.read_text().splitlines()
     ]
-    mapping = {
-        cid: idx
-        for r in receipts
-        for cid, idx in r["custom_id_to_source_index"].items()
-    }
-    assert sorted(mapping.values()) == [10, 12, 14]
+    identities = [identity for r in receipts for identity in r["requests"].values()]
+    assert sorted(
+        (i["dataset_idx"], i["split"], i["source_index"]) for i in identities
+    ) == [(1, "test", 0), (1, "test", 2), (1, "test", 4)]

@@ -130,4 +130,5 @@ def test_integration_batch_pipeline_with_stateful_accumulator(monkeypatch, tmp_p
     assert "finalize" in flush_reasons
 
     assert all(record["provider"] == "openai" for record in records)
-    assert all("custom_id_to_source_index" in record for record in records)
+    assert all(record["receipt_version"] == 2 for record in records)
+    assert all("requests" in record for record in records)

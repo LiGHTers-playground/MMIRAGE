@@ -89,12 +89,21 @@ class BaseProcessor(abc.ABC, Generic[C]):
         """
         raise NotImplementedError()
 
+    def begin_split(self, dataset_idx: int, split: str) -> None:
+        """Called before the rows of each dataset split are mapped.
+
+        Args:
+            dataset_idx: Index of the dataset in ``loading_params.datasets``.
+            split: Split name, or ``""`` for a dataset without splits.
+        """
+
     def begin_batch(self, source_indices: List[int]) -> None:
-        """Called before ``batch_process_sample`` when the rows' origin is known.
+        """Called before ``batch_process_sample`` with the rows' split positions.
 
         Args:
             source_indices: For each row of the coming batch, its position in
-                the shard. Rows dropped by an earlier filter step leave gaps.
+                the current dataset split. Rows dropped by an earlier filter
+                step leave gaps.
         """
 
     def finalize(self) -> None:

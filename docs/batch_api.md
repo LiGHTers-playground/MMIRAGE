@@ -130,7 +130,7 @@ mmirage run --config configs/batch_config.yaml
 During this run, MMIRAGE maps over your datasets, generates request payloads, writes them to serialized JSONL chunks, and submits them to the provider batch API.
 - The pipeline execution completes immediately after submission.
 - The output files in the dataset's `output_dir` shards will contain temporary placeholder variables of the format `__BATCH_SUBMITTED__:<output_name>-<modality>-s<shard_id>-<request_number>`. The part after the prefix is the `custom_id` used in the receipt and in the provider results; every shard numbers its requests from 1, so the shard id is what keeps ids unique across shards.
-- MMIRAGE generates **metadata receipt files** named `<metadata_output_path>.<modality>.<run_id>.jsonl` (e.g., `batch_metadata.text.abc123.jsonl`). These receipt files store the API batch IDs and map each API request's `custom_id` to its original dataset `source_index`. Each receipt also records the `shard_id` that wrote it; receipts from before this field existed are read as shard 0.
+- MMIRAGE generates **metadata receipt files** named `<metadata_output_path>.<modality>.<run_id>.jsonl` (e.g., `batch_metadata.text.abc123.jsonl`). These receipt files store the API batch IDs, the `shard_id` that wrote them, and, under `requests`, the identity of each API request's `custom_id`: its `dataset_idx` (position in `loading_params.datasets`), its `split` (empty for a dataset without splits), its `source_index` (row position within that split of the shard) and its `output_name`. Receipts carry `"receipt_version": 2`; older receipts, which only mapped `custom_id` to `source_index`, are still read, as dataset 0 with no split and the output name taken from the `custom_id`.
 - Steps listed after a `batch_api` output see only that placeholder until `mmirage merge` retrieves the results. A `filter` step placed after a `batch_api` output is therefore rejected when the config loads: its requests are submitted before the filter runs, and `mmirage merge` reads the receipts rather than the filtered shards, so rows the filter drops would come back in the merge. Put filters before the `batch_api` output; the rows they drop are never submitted.
 
 ### Step 2: Check Batch Job Status
@@ -168,9 +168,7 @@ mmirage merge \
 
 The collector prints the run totals, and each merged row carries `input_tokens` and `output_tokens` when the provider reports usage. Token counts are unknown at submission time, so they never appear in the [benchmark report](benchmarking.md).
 
-Each merged row also carries its `shard_id`, and rows are ordered by shard, then by `source_index` within the shard, since every shard counts its rows from 0. When a shard was retried, its rows appear in more than one receipt: the row from the receipt submitted last is kept, unless it is an error and an earlier receipt has a successful answer for that row.
-
-`mmirage merge` writes one file for all the datasets of a config, and merged rows don't record which dataset they came from (`source_index` keeps counting across datasets within a shard). To keep datasets apart, use one config, with its own `metadata_output_path`, per dataset.
+Each merged row carries the identity of its request: `dataset_idx`, `split`, `shard_id`, `source_index` and `output_name`. There is one merged row per request, so a source row with two `batch_api` outputs gives two merged rows, told apart by `output_name`. Rows are ordered by dataset, split, shard, `source_index` and output name; every shard counts its rows from 0 within each split. When a shard was retried, its requests appear in more than one receipt: the row from the receipt submitted last is kept, unless it is an error and an earlier receipt has a successful answer for that request.
 
 ---
 

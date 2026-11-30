@@ -4,19 +4,49 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+import re
+from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
+RECEIPT_VERSION = 2
+
+# custom_id written since #65: "<output_name>-<modality>-s<shard_id>-<n>".
+_CUSTOM_ID_PATTERN = re.compile(r"^(?P<output>.+)-(?:text|multimodal)-s\d+-\d+$")
+
+
+@dataclass(frozen=True, slots=True)
+class RequestIdentity:
+    """Which output of which source row a batch request computes."""
+
+    dataset_idx: int
+    split: str
+    source_index: int
+    output_name: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _output_name_from_custom_id(custom_id: str) -> str:
+    """Recover the output name of a v1 receipt; empty when the id has no known shape."""
+    match = _CUSTOM_ID_PATTERN.match(custom_id)
+    return match.group("output") if match else ""
+
 
 @dataclass(slots=True)
 class BatchMetadataRecord:
-    """Typed batch receipt row shared by collector and status checker."""
+    """Typed batch receipt row shared by collector and status checker.
+
+    Receipt v2 records each request's full identity under ``requests``. v1
+    receipts only mapped ``custom_id`` to a source index: they are read as
+    dataset 0, no split, and the output name parsed from the ``custom_id``.
+    """
 
     provider: str
     provider_batch_id: str
-    custom_id_to_source_index: Dict[str, int] = field(default_factory=dict)
+    requests: Dict[str, RequestIdentity] = field(default_factory=dict)
     shard_id: int = 0
     # ISO-8601 UTC as written by the orchestrator, so newer receipts sort later as text.
     submitted_at_utc: str = ""
@@ -27,14 +57,32 @@ class BatchMetadataRecord:
         provider_batch_id = str(payload.get("provider_batch_id", "")).strip()
         submitted_at_utc = str(payload.get("submitted_at_utc") or "").strip()
 
-        raw_mapping = payload.get("custom_id_to_source_index", {})
-        custom_id_to_source_index: Dict[str, int] = {}
-        if isinstance(raw_mapping, dict):
-            for custom_id, source_index in raw_mapping.items():
+        requests: Dict[str, RequestIdentity] = {}
+        raw_requests = payload.get("requests")
+        if isinstance(raw_requests, dict):
+            for custom_id, raw in raw_requests.items():
                 try:
-                    custom_id_to_source_index[str(custom_id)] = int(source_index)
-                except (TypeError, ValueError):
+                    requests[str(custom_id)] = RequestIdentity(
+                        dataset_idx=int(raw.get("dataset_idx", 0)),
+                        split=str(raw.get("split") or ""),
+                        source_index=int(raw["source_index"]),
+                        output_name=str(raw.get("output_name") or ""),
+                    )
+                except (AttributeError, KeyError, TypeError, ValueError):
                     continue
+        else:
+            raw_mapping = payload.get("custom_id_to_source_index", {})
+            if isinstance(raw_mapping, dict):
+                for custom_id, source_index in raw_mapping.items():
+                    try:
+                        requests[str(custom_id)] = RequestIdentity(
+                            dataset_idx=0,
+                            split="",
+                            source_index=int(source_index),
+                            output_name=_output_name_from_custom_id(str(custom_id)),
+                        )
+                    except (TypeError, ValueError):
+                        continue
 
         # Receipts written before shard ids were recorded all belong to shard 0.
         try:
@@ -45,7 +93,7 @@ class BatchMetadataRecord:
         return cls(
             provider=provider,
             provider_batch_id=provider_batch_id,
-            custom_id_to_source_index=custom_id_to_source_index,
+            requests=requests,
             shard_id=shard_id,
             submitted_at_utc=submitted_at_utc,
         )

@@ -26,6 +26,7 @@ from mmirage.config.batch_provider import BatchProviderConfig
 from mmirage.core.process.batch.metadata_paths import resolve_metadata_paths
 from mmirage.core.process.batch.metadata_utils import (
     BatchMetadataRecord,
+    RequestIdentity,
     _read_metadata_records,
 )
 from mmirage.core.process.batch.provider_resolution import resolve_provider_configs
@@ -37,21 +38,25 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# (dataset_idx, split, shard_id, source_index, output_name)
+_Position = Tuple[int, str, int, int, str]
+
+
 def _aggregate_batch_mappings(
     records: List[BatchMetadataRecord],
-) -> Dict[Tuple[str, str], Dict[str, int]]:
-    """Group source-index mappings by provider and provider batch ID.
+) -> Dict[Tuple[str, str], Dict[str, RequestIdentity]]:
+    """Group request identities by provider and provider batch ID.
 
     Later receipt lines for the same provider batch overwrite earlier entries for
     the same custom ID. Choosing between different batches that cover the same
     row is left to ``collect_and_merge``, which keeps the newest receipt.
     """
-    aggregated: Dict[Tuple[str, str], Dict[str, int]] = {}
+    aggregated: Dict[Tuple[str, str], Dict[str, RequestIdentity]] = {}
 
     for record in records:
         provider = record.provider
         provider_batch_id = record.provider_batch_id
-        mapping = record.custom_id_to_source_index
+        mapping = record.requests
 
         if not provider or not provider_batch_id or not mapping:
             continue
@@ -59,8 +64,7 @@ def _aggregate_batch_mappings(
         key = (provider, provider_batch_id)
         aggregated.setdefault(key, {})
 
-        for custom_id, source_index in mapping.items():
-            aggregated[key][str(custom_id)] = source_index
+        aggregated[key].update(mapping)
 
     return aggregated
 
@@ -85,7 +89,9 @@ def collect_and_merge(
     provider_configs: Dict[str, BatchProviderConfig],
     output_path: str,
 ) -> List[Dict[str, Any]]:
-    """Fetch provider outputs and write merged rows in shard, then source index order.
+    """Fetch provider outputs and write one merged row per request identity.
+
+    Rows are ordered by dataset, split, shard, source row and output name.
 
     Args:
         records: Parsed receipt metadata containing provider batch references.
@@ -118,18 +124,17 @@ def collect_and_merge(
             config=provider_configs[provider],
         )
 
-    # One row per (shard_id, source_index): a retried shard resubmits its rows under
-    # new batch ids, and the receipt submitted last is the one that counts, except
-    # that an error never replaces an earlier success.
-    rows_by_position: Dict[
-        Tuple[int, int], Tuple[Tuple[bool, str], Dict[str, Any]]
-    ] = {}
+    # One row per (dataset, split, shard, source row, output): a retried shard
+    # resubmits its rows under new batch ids, and the receipt submitted last is
+    # the one that counts, except that an error never replaces an earlier success.
+    rows_by_position: Dict[_Position, Tuple[Tuple[bool, str], Dict[str, Any]]] = {}
     for pair, mapping in pair_to_mapping.items():
         receipt = pair_to_receipt[pair]
         results = pair_to_results.get(pair, [])
         for result_row in results:
             custom_id = str(result_row.get("custom_id", "")).strip()
-            if not custom_id or custom_id not in mapping:
+            identity = mapping.get(custom_id)
+            if not custom_id or identity is None:
                 continue
             row_payload = _build_output_payload(result_row, custom_id=custom_id)
             usage = {
@@ -138,23 +143,39 @@ def collect_and_merge(
                 if key in result_row
             }
             row = {
+                "dataset_idx": identity.dataset_idx,
+                "split": identity.split,
                 "shard_id": receipt.shard_id,
-                "source_index": int(mapping[custom_id]),
+                "source_index": identity.source_index,
+                "output_name": identity.output_name,
                 "custom_id": custom_id,
                 **row_payload,
                 **usage,
             }
-            position = (receipt.shard_id, row["source_index"])
+            position: _Position = (
+                identity.dataset_idx,
+                identity.split,
+                receipt.shard_id,
+                identity.source_index,
+                identity.output_name,
+            )
             rank = ("error_message" not in row, receipt.submitted_at_utc)
             current = rows_by_position.get(position)
             if current is None or rank >= current[0]:
                 rows_by_position[position] = (rank, row)
 
-    # Every shard counts its rows from 0, so order by shard first; custom_id keeps
-    # the order deterministic should a position ever hold more than one row.
+    # Every shard counts its rows from 0, so order by dataset, split and shard
+    # first; custom_id keeps the order deterministic for legacy receipts.
     ordered_rows = sorted(
         (row for _, row in rows_by_position.values()),
-        key=lambda row: (row["shard_id"], row["source_index"], row["custom_id"]),
+        key=lambda row: (
+            row["dataset_idx"],
+            row["split"],
+            row["shard_id"],
+            row["source_index"],
+            row["output_name"],
+            row["custom_id"],
+        ),
     )
 
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)

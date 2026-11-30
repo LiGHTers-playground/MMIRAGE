@@ -49,6 +49,8 @@ class MMIRAGEMapper:
             export_prompts_dir: Value of --export-prompts.
             shard_id: Shard index for this worker, forwarded to processors.
         """
+        # Rows of the current dataset split seen so far, reset by begin_split.
+        self._rows_in_split = 0
         self.processors: Dict[str, BaseProcessor] = dict()
         self.input_vars = input_vars
         self.output_vars = output_vars
@@ -78,16 +80,12 @@ class MMIRAGEMapper:
         self,
         batch: Dict[str, List[Any]],
         image_base_path: Optional[str] = None,
-        source_indices: Optional[List[int]] = None,
     ) -> Tuple[List[VariableEnvironment], List[int]]:
         """Transform a batch of samples by computing output variables.
 
         Args:
             batch: Dictionary mapping column names to lists of values.
             image_base_path: Optional base directory for resolving relative image paths.
-            source_indices: The rows' positions in the shard, when known. Each
-                processor is told, through ``begin_batch``, those of the rows
-                that survived the filter steps before it.
 
         Returns:
             The VariableEnvironments with all output variables computed, and the
@@ -103,6 +101,10 @@ class MMIRAGEMapper:
             batch, self.input_vars, image_base_path
         )
         positions = list(range(len(batch_environment)))
+        # Batches of a split arrive in order, so this batch starts after the
+        # rows already seen: batch_start + position is the row's split position.
+        batch_start = self._rows_in_split
+        self._rows_in_split += len(batch_environment)
 
         for idx, output_var in enumerate(self.output_vars):
             # Every row was filtered out: nothing left for the later steps.
@@ -133,8 +135,7 @@ class MMIRAGEMapper:
                 )
 
             processor = self.processors[output_var.type]
-            if source_indices is not None:
-                processor.begin_batch([source_indices[p] for p in positions])
+            processor.begin_batch([batch_start + p for p in positions])
             batch_environment = processor.batch_process_sample(
                 batch_environment, output_var
             )
@@ -210,6 +211,12 @@ class MMIRAGEMapper:
             if hasattr(proc, "get_load_time"):
                 total += proc.get_load_time()
         return total
+
+    def begin_split(self, dataset_idx: int, split: str) -> None:
+        """Tell every processor which dataset split the next batches come from."""
+        self._rows_in_split = 0
+        for processor in self.processors.values():
+            processor.begin_split(dataset_idx, split)
 
     def finalize_processors(self) -> None:
         """Finalize processors that expose a finalize lifecycle hook."""

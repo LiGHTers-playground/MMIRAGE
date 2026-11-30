@@ -240,8 +240,11 @@ def test_collect_and_merge_outputs_caption_for_plain_text_content(
 
     assert rows == [
         {
+            "dataset_idx": 0,
+            "split": "",
             "shard_id": 0,
             "source_index": 0,
+            "output_name": "",
             "custom_id": "img_1",
             "caption": "A black cat sitting on a sofa.",
         }
@@ -305,8 +308,11 @@ def test_collect_and_merge_keeps_newest_receipt_for_retried_rows(tmp_path, monke
 
     assert rows == [
         {
+            "dataset_idx": 0,
+            "split": "",
             "shard_id": 0,
             "source_index": 0,
+            "output_name": "answer",
             "custom_id": "answer-text-s0-1",
             "caption": "retry",
         }
@@ -453,8 +459,11 @@ def test_collect_and_merge_uses_openai_adapter_generated_text(tmp_path, monkeypa
 
     assert rows == [
         {
+            "dataset_idx": 0,
+            "split": "",
             "shard_id": 0,
             "source_index": 0,
+            "output_name": "",
             "custom_id": "o1",
             "conversations": [
                 {"role": "user", "content": "Q"},

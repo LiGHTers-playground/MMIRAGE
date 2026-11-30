@@ -15,12 +15,13 @@ from mmirage.core.process.batch.adapter import (
     BatchSubmissionResult,
 )
 from mmirage.core.process.batch.chunking import BatchRequestChunker, RequestChunk
+from mmirage.core.process.batch.metadata_utils import RECEIPT_VERSION, RequestIdentity
 
 
 @dataclass
 class _PendingRequest:
     request: Dict[str, Any]
-    source_index: int  # original row index of the data sample within the input dataset
+    identity: RequestIdentity
 
 
 class BatchSubmissionOrchestrator:
@@ -52,15 +53,28 @@ class BatchSubmissionOrchestrator:
         requests: List[Dict[str, Any]],
         source_indices: List[int],
         model_params_snapshot: Optional[Dict[str, Any]] = None,
+        *,
+        dataset_idx: int = 0,
+        split: str = "",
+        output_name: str = "",
     ) -> List[BatchSubmissionResult]:
-        """Append requests and submit only chunks that are ready mid-stream."""
+        """Append requests and submit only chunks that are ready mid-stream.
+
+        ``source_indices`` are row positions within ``split`` of dataset
+        ``dataset_idx``; with ``output_name`` they identify each request in the
+        receipt, so two outputs of one row never share a merged row.
+        """
         if len(requests) != len(source_indices):
             raise ValueError("requests and source_indices must have identical lengths")
 
         for request, source_index in zip(requests, source_indices):
-            self._pending.append(
-                _PendingRequest(request=request, source_index=source_index)
+            identity = RequestIdentity(
+                dataset_idx=dataset_idx,
+                split=split,
+                source_index=source_index,
+                output_name=output_name,
             )
+            self._pending.append(_PendingRequest(request=request, identity=identity))
 
         return self._emit_ready_chunks(
             model_params_snapshot=model_params_snapshot,
@@ -201,10 +215,10 @@ class BatchSubmissionOrchestrator:
         if not self.config.metadata_output_path:
             return
 
-        custom_to_source = {
+        requests = {
             str(
-                entry.request.get("custom_id", f"idx-{entry.source_index}")
-            ): entry.source_index
+                entry.request.get("custom_id", f"idx-{entry.identity.source_index}")
+            ): entry.identity.to_dict()
             for entry in chunk_entries
         }
 
@@ -218,12 +232,13 @@ class BatchSubmissionOrchestrator:
         ).hexdigest()
 
         metadata_record: Dict[str, Any] = {
+            "receipt_version": RECEIPT_VERSION,
             "provider": self.config.provider,
             "shard_id": self.shard_id,
             "chunk_id": chunk_id,
             "provider_batch_id": parsed_result.provider_batch_id,
             "status": parsed_result.status,
-            "custom_id_to_source_index": custom_to_source,
+            "requests": requests,
             "request_hash": request_hash,
             "model_params_snapshot": dict(model_params_snapshot or {}),
             "submitted_request_count": chunk.total_requests,
