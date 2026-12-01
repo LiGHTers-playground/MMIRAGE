@@ -45,6 +45,14 @@ gpu = [
   "sgl-kernel==0.3.21",
   "xgrammar==0.1.32",
   "compressed-tensors==0.15.0.1",
+  # sglang 0.5.10 only requires flash-attn-4>=4.0.0b4 and cutlass-dsl>=4.6.2,
+  # so a fresh install takes the newest of each; with flash-attn-4 4.0.0b41
+  # and cutlass-dsl 4.8.1, sgl-kernel's flash_attn_origin fails to import and
+  # SGLang cannot load Qwen2.5-VL. These are the versions of
+  # requirements-cscs-lock.txt.
+  "flash-attn-4==4.0.0b15",
+  "nvidia-cutlass-dsl==4.5.2",
+  "nvidia-cudnn-frontend==1.24.0",
 ]
 
 dev = [
