@@ -142,7 +142,7 @@ def test_run_saves_each_row_and_waits_for_the_batch(
 def test_export_prompts_finishes_without_state_or_output(
     tmp_path, monkeypatch, unit_provider
 ):
-    config = write_config(tmp_path, ANSWER, {"a": "{{ answer }}"}, ["a"])
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
     monkeypatch.setattr(
         sys,
         "argv",
@@ -225,9 +225,11 @@ def merge(tmp_path, monkeypatch, config_path, answer, **kwargs):
     from mmirage.config.utils import load_mmirage_config
     from mmirage.runtime.resume import resume_batches
 
+    # Only the collector's lookups: a later round still submits through the
+    # unit provider's adapter.
     monkeypatch.setattr(
-        "mmirage.core.process.batch.collector.BatchAdapterRegistry.create",
-        FakeProvider(tmp_path, answer),
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry",
+        SimpleNamespace(create=FakeProvider(tmp_path, answer)),
     )
     return resume_batches(load_mmirage_config(config_path), **kwargs)
 
@@ -353,6 +355,42 @@ def test_resume_refuses_missing_expected_state(tmp_path, monkeypatch, unit_provi
         read_status(shard_state_dir(0, str(tmp_path / "state"))).status
         == "awaiting_batch"
     )
+
+
+def test_next_round_crash_keeps_previous_round_state(
+    tmp_path, monkeypatch, unit_provider
+):
+    from mmirage.runtime import resume
+
+    outputs = ANSWER + [
+        {"name": "final", "type": "batch_api", "prompt": "{{ answer }}"}
+    ]
+    config = write_config(tmp_path, outputs, {"f": "{{ final }}"}, ["a"])
+    run_shard(monkeypatch, config)
+    state = tmp_path / "out" / "state" / "shard_0"
+    with monkeypatch.context() as patch:
+
+        def crash(*args, **kwargs):
+            raise RuntimeError("crash before status")
+
+        patch.setattr(resume, "_mark_success", crash)
+        with pytest.raises(RuntimeError, match="crash before status"):
+            merge(tmp_path, patch, config, lambda row, output: "answer")
+    assert state.exists()
+    assert not merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    assert not state.exists()
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "final")
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["f"] == ["final"]
+
+
+def test_resume_rejects_a_filter_that_errors_on_every_row(
+    tmp_path, monkeypatch, unit_provider
+):
+    outputs = ANSWER + [{"type": "filter", "predicate": "answer.missing"}]
+    config = write_config(tmp_path, outputs, SCHEMA, ["a", "b"])
+    run_shard(monkeypatch, config)
+    with pytest.raises(RuntimeError, match="Filter"):
+        merge(tmp_path, monkeypatch, config, lambda row, out: "ok")
 
 
 def test_a_provider_error_is_a_row_error(tmp_path, monkeypatch, unit_provider):
@@ -525,8 +563,6 @@ def test_json_results_are_parsed_and_reach_output_schema(
 def test_two_datasets_by_two_shards_through_mmirage_merge(
     tmp_path, monkeypatch, unit_provider
 ):
-    from types import SimpleNamespace
-
     from mmirage import cli
     from mmirage.config.utils import load_mmirage_config
 
@@ -548,8 +584,8 @@ def test_two_datasets_by_two_shards_through_mmirage_merge(
 
     # Each answer names its source row: a row landing elsewhere shows up.
     monkeypatch.setattr(
-        "mmirage.core.process.batch.collector.BatchAdapterRegistry.create",
-        FakeProvider(tmp_path, lambda row, out: f"row{row}"),
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry",
+        SimpleNamespace(create=FakeProvider(tmp_path, lambda row, out: f"row{row}")),
     )
     args = SimpleNamespace(
         export_jsonl=None, metadata_path=None, allow_partial=False, output_dir=None
@@ -569,8 +605,6 @@ def test_two_datasets_by_two_shards_through_mmirage_merge(
 def test_run_with_merge_true_leaves_batch_shards_for_mmirage_merge(
     tmp_path, monkeypatch, unit_provider
 ):
-    from types import SimpleNamespace
-
     from mmirage import cli
     from mmirage.config.utils import load_mmirage_config
 
@@ -586,3 +620,120 @@ def test_run_with_merge_true_leaves_batch_shards_for_mmirage_merge(
 
     assert cli.handle_run(args, cfg, config) == 0
     assert not (tmp_path / "out" / "merged").exists()
+
+
+MOCK_SCRIPT = str(
+    __import__("pathlib").Path(__file__).parents[1] / "mock_script" / "mock_script.py"
+)
+
+
+def test_batch_then_custom_then_batch_takes_two_rounds(
+    tmp_path, monkeypatch, unit_provider
+):
+    outputs = [
+        {"name": "answer", "type": "batch_api", "prompt": "{{ text }}"},
+        {"name": "c", "type": "custom"},
+        {"type": "filter", "predicate": "answer != 'ans1'"},
+        {"name": "final", "type": "batch_api", "prompt": "{{ answer }} {{ c }}"},
+    ]
+    schema = {"a": "{{ answer }}", "c": "{{ c }}", "f": "{{ final }}"}
+    config = write_config(tmp_path, outputs, schema, ["x", "y", "z"], True)
+    raw = yaml.safe_load(open(config))
+    raw["processors"].append(
+        {"type": "custom", "script_path": MOCK_SCRIPT, "function_name": "process_text"}
+    )
+    open(config, "w").write(yaml.safe_dump(raw))
+    run_shard(monkeypatch, config)
+    state_dir = shard_state_dir(0, str(tmp_path / "state"))
+
+    def answer(row, output):
+        return f"ans{row}" if output == "answer" else f"fin{row}"
+
+    assert not merge(tmp_path, monkeypatch, config, answer)
+    status = read_status(state_dir)
+    assert status.status == "awaiting_batch"
+    assert status.awaiting["next_output"] == 4
+    assert status.awaiting["pending"] == ["final"]
+    assert status.awaiting["run_id"]
+
+    assert merge(tmp_path, monkeypatch, config, answer)
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out.to_dict() == {
+        "a": ["ans0", "ans2"],
+        "c": ["Processed: ||| x |||", "Processed: ||| z |||"],
+        "f": ["fin0", "fin2"],
+    }
+    assert read_status(state_dir).status == "success"
+
+
+def test_dry_run_refuses_to_replace_pending_batch_state(
+    tmp_path, monkeypatch, unit_provider
+):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    run_shard(monkeypatch, config)
+    status_path = tmp_path / "state" / "shard_0" / "status.json"
+    before_status = status_path.read_bytes()
+    state_path = tmp_path / "out" / "state" / "shard_0"
+    before_state = {
+        path.relative_to(state_path): path.read_bytes()
+        for path in state_path.rglob("*")
+        if path.is_file()
+    }
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "shard_process",
+            "--config",
+            config,
+            "--shard-id",
+            "0",
+            "--export-prompts",
+            str(tmp_path / "prompts.jsonl"),
+        ],
+    )
+    with pytest.raises(RuntimeError, match="waits for provider batches.*mmirage merge"):
+        shard_process.main()
+    assert status_path.read_bytes() == before_status
+    assert {
+        path.relative_to(state_path): path.read_bytes()
+        for path in state_path.rglob("*")
+        if path.is_file()
+    } == before_state
+    assert not list(tmp_path.glob("prompts.*.jsonl"))
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == ["answer"]
+
+
+def test_dry_run_preserves_previous_output_and_cannot_merge(
+    tmp_path, monkeypatch, unit_provider
+):
+    from mmirage.cli_utils.status import check_failed_shards, status_exit_code
+    from mmirage.config.utils import load_mmirage_config
+    from mmirage.merge_shards import merge_from_config
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    run_shard(monkeypatch, config)
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    output = tmp_path / "out" / "shard_0"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "shard_process",
+            "--config",
+            config,
+            "--shard-id",
+            "0",
+            "--export-prompts",
+            str(tmp_path / "prompts.jsonl"),
+        ],
+    )
+    shard_process.main()
+    assert load_from_disk(str(output))["a"] == ["answer"]
+    cfg = load_mmirage_config(config)
+    failed, summary = check_failed_shards(cfg)
+    assert not failed and summary.dry_run == 1
+    assert status_exit_code(failed, summary) == 0
+    with pytest.raises(RuntimeError, match=r"0 \(dry_run\)"):
+        merge_from_config(cfg)

@@ -42,17 +42,13 @@ def test_unknown_name_is_rejected_at_load_with_the_name_in_the_message(tmp_path)
         )
 
 
-def test_batch_api_output_is_rejected_with_its_own_message(tmp_path):
-    with pytest.raises(
-        ValueError,
-        match=r"outputs\[1\]: 'formatted_answer' is a batch_api output, "
-        r"only available after `mmirage merge`",
-    ):
-        _load_with_extra_output(
-            tmp_path,
-            MOCK_OPENAI_BATCH,
-            {"type": "filter", "predicate": "formatted_answer.question | length > 0"},
-        )
+def test_a_filter_reading_a_batch_api_output_is_accepted(tmp_path):
+    # It runs in the round after the batch results are injected.
+    _load_with_extra_output(
+        tmp_path,
+        MOCK_OPENAI_BATCH,
+        {"type": "filter", "predicate": "formatted_answer.question | length > 0"},
+    )
 
 
 def test_uncomputable_non_filter_output_is_rejected_with_the_context(tmp_path):
@@ -139,17 +135,11 @@ def test_shipped_configs_still_load(config_path):
     load_mmirage_config(config_path)
 
 
-def test_filter_after_a_batch_api_output_is_rejected(tmp_path):
-    # The batch requests are submitted before the filter runs, and merge reads
-    # the receipts, so rows the filter drops would come back in the merge.
-    with pytest.raises(
-        ValueError,
-        match=r"outputs\[1\] \(filter step\) comes after the batch_api output "
-        r"'formatted_answer'",
-    ):
-        _load_with_extra_output(
-            tmp_path, MOCK_OPENAI_BATCH, {"type": "filter", "predicate": "text"}
-        )
+def test_filter_after_a_batch_api_output_is_accepted(tmp_path):
+    # Rows it drops are left out of the state, so their results are ignored.
+    _load_with_extra_output(
+        tmp_path, MOCK_OPENAI_BATCH, {"type": "filter", "predicate": "text"}
+    )
 
 
 def test_filter_before_a_batch_api_output_is_accepted(tmp_path):

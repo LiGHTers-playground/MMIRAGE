@@ -130,20 +130,6 @@ class ProcessingParams:
         for i, output_var in enumerate(self.outputs):
             if not output_var.is_computable(context):
                 raise ValueError(self._uncomputable_message(i, output_var, context))
-            if isinstance(output_var, FilterStep):
-                # Batch requests are submitted before a later filter runs, and
-                # `mmirage merge` reads the receipts, not the filtered shard:
-                # the rows the filter drops would come back in the merge.
-                deferred = [v.name for v in context if not v.available_at_map_time]
-                if deferred:
-                    names = ", ".join(f"'{name}'" for name in deferred)
-                    raise ValueError(
-                        f"outputs[{i}] {self._filter_label(output_var)} comes after "
-                        f"the batch_api output {names}: the batch requests are "
-                        "submitted before it runs, so `mmirage merge` would bring "
-                        "back the rows it drops. Put the filter before the "
-                        "batch_api output."
-                    )
             # A filter step declares no variable of its own.
             if not isinstance(output_var, FilterStep):
                 context.append(output_var)
@@ -180,13 +166,6 @@ class ProcessingParams:
                     f"outputs[{i}] {ProcessingParams._filter_label(output_var)} "
                     "references variables not "
                     f"declared before it: {sorted(missing)}"
-                )
-            deferred = output_var.deferred_names(context)
-            if deferred:
-                names = ", ".join(f"'{v}'" for v in sorted(deferred))
-                return (
-                    f"outputs[{i}]: {names} is a batch_api output, "
-                    "only available after `mmirage merge`"
                 )
         context_names = [v.name for v in context]
         return (

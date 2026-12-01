@@ -19,8 +19,7 @@ MOCK_CONFIG = os.path.join(REPO_ROOT, "configs", "config_mock_custom_module.yaml
 
 
 def test_vars_are_available_at_map_time_by_default():
-    # Declared on BaseVar, so a step can read it off an input variable too:
-    # `deferred_names` walks a context that starts out as the inputs.
+    # Declared on BaseVar, so the rounds can read it off an input variable too.
     assert BaseVar.available_at_map_time is True
     assert InputVar.available_at_map_time is True
     assert OutputVar.available_at_map_time is True
@@ -69,17 +68,11 @@ def test_missing_names_are_those_not_declared_before_the_step():
     assert FilterStep(predicate="verdict.keep").missing_names(_declared_vars()) == set()
 
 
-def test_deferred_names_are_batch_api_outputs():
-    step = FilterStep(predicate="later.keep and verdict.keep")
-    assert step.deferred_names(_declared_vars()) == {"later"}
-    assert FilterStep(predicate="text").deferred_names(_declared_vars()) == set()
-
-
-def test_is_computable_requires_no_missing_and_no_deferred_names():
+def test_is_computable_requires_no_missing_names():
     declared = _declared_vars()
     assert FilterStep(predicate="verdict.keep").is_computable(declared)
+    assert FilterStep(predicate="later.keep").is_computable(declared)
     assert not FilterStep(predicate="typo").is_computable(declared)
-    assert not FilterStep(predicate="later.keep").is_computable(declared)
 
 
 # --- apply ----------------------------------------------------------------------
