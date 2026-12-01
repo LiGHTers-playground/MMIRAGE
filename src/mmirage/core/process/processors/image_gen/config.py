@@ -11,7 +11,7 @@ from mmirage.core.process.variables import TemplatedOutputVar
 from mmirage.core.templating import undeclared_names
 
 if TYPE_CHECKING:
-    from mmirage.runtime.services import SharedService
+    from mmirage.core.process.services import SharedService
 
 logger = logging.getLogger(__name__)
 

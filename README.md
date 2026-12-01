@@ -595,8 +595,7 @@ mmirage/
 │   │   └── processors/
 │   │       └── llm/  # LLM processor with multimodal support
 │   └── writer/       # Output rendering with Jinja2
-├── shard_process.py  # Main processing script
-└── merge_shards.py   # Shard merging utility
+└── runtime/          # Shard worker, state, merge, batch rounds, shared services
 ```
 
 ## Useful tools

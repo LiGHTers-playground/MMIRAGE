@@ -504,7 +504,7 @@ def test_collector_main_uses_config_and_records(tmp_path, monkeypatch):
     )
     captured = {}
 
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     def _fake_collect_and_merge(records, provider_configs, output_path_arg):
         captured["records"] = records
@@ -569,7 +569,7 @@ def test_collector_main_uses_config_metadata_path_when_missing_cli_arg(
     )
     captured = {}
 
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     def _fake_collect_and_merge(records, provider_configs, output_path_arg):
         captured["records"] = records
@@ -618,7 +618,7 @@ def test_collector_main_raises_when_config_metadata_paths_missing(
             )
         ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     rc = collector.main(
         [
@@ -662,7 +662,7 @@ def test_collector_main_raises_when_metadata_provider_missing_in_config(
             SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
         ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     rc = collector.main(
         [
@@ -789,7 +789,7 @@ def test_collector_main_raises_for_ambiguous_unnamed_receipt(
             SimpleNamespace(name="second", provider_config=OpenAIBatchConfig()),
         ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     rc = collector.main(
         [

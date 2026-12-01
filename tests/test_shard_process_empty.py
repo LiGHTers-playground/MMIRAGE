@@ -9,8 +9,8 @@ import pytest
 import yaml
 from datasets import Dataset, DatasetDict, load_from_disk
 
-from mmirage import shard_process
 from mmirage.core.process.mapper import MMIRAGEMapper
+from mmirage.runtime import shard_worker as shard_process
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK_CONFIG = os.path.join(REPO_ROOT, "configs", "config_mock_custom_module.yaml")

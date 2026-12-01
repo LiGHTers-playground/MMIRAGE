@@ -3,7 +3,7 @@ import os
 import pytest
 import yaml
 
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
 from mmirage.core.process.processors.batch_api.config import BatchApiOutputVar
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.processors.llm.config import LLMOutputVar
