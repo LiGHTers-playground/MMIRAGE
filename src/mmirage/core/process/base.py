@@ -18,9 +18,17 @@ class BaseProcessorConfig:
     Attributes:
         type: Registry key of the processor. Concrete configs narrow this to
             their own literal (e.g. ``Literal["llm"] = "llm"``).
+        name: Name outputs use to pick this processor (their ``processor``
+            field). Defaults to ``type``, so it only needs setting when a
+            config declares two processors of the same type.
     """
 
     type: str
+    name: str = field(default="", kw_only=True)
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            self.name = self.type
 
 
 @dataclass(frozen=True)

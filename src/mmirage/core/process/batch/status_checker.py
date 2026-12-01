@@ -16,6 +16,7 @@ from mmirage.core.process.batch.metadata_paths import resolve_metadata_paths
 from mmirage.core.process.batch.metadata_utils import (
     BatchMetadataRecord,
     _read_metadata_records,
+    config_key,
 )
 from mmirage.core.process.batch.provider_resolution import resolve_provider_configs
 
@@ -30,19 +31,16 @@ logger = logging.getLogger(__name__)
 def extract_unique_provider_batches(
     metadata_records: List[BatchMetadataRecord],
 ) -> List[Tuple[str, str]]:
-    """Return unique ``(provider, provider_batch_id)`` pairs.
+    """Return unique ``(config_key, provider_batch_id)`` pairs.
 
-    Provider names are already lowercased and records missing either key are
-    already dropped by ``_read_metadata_records``, so both are assumed here.
+    Records missing a provider or batch id are already dropped by
+    ``_read_metadata_records``, so both are assumed here.
     """
     unique_pairs: List[Tuple[str, str]] = []
     seen = set()
 
     for record in metadata_records:
-        provider = record.provider
-        provider_batch_id = record.provider_batch_id
-
-        pair = (provider, provider_batch_id)
+        pair = (config_key(record), record.provider_batch_id)
         if pair in seen:
             continue
         seen.add(pair)
@@ -57,41 +55,37 @@ def run_status_checker(
 ) -> List[BatchSubmissionResult]:
     """Check batch status for each referenced provider batch.
 
-    Prints a per-batch line and a per-provider summary. A batch the provider
+    Prints a per-batch line and a summary per batch_api processor. A batch the provider
     cannot resolve is counted as ``lookup_failed`` so one stale receipt does
     not hide the status of every batch after it.
     """
     results: List[BatchSubmissionResult] = []
     counter: Dict[str, Dict[str, int]] = {}
 
-    for provider, provider_batch_id in extract_unique_provider_batches(
-        metadata_records
-    ):
-        config = provider_configs[provider]
+    for key, provider_batch_id in extract_unique_provider_batches(metadata_records):
+        config = provider_configs[key]
         adapter = BatchAdapterRegistry.create(config)
-        provider_counts = counter.setdefault(provider, {})
+        provider_counts = counter.setdefault(key, {})
 
         try:
             result = adapter.check_batch_status(
                 provider_batch_id=provider_batch_id, config=config
             )
         except Exception as error:
-            logger.warning(
-                f"Batch {provider_batch_id} ({provider}) lookup failed: {error}"
-            )
+            logger.warning(f"Batch {provider_batch_id} ({key}) lookup failed: {error}")
             provider_counts["lookup_failed"] = (
                 provider_counts.get("lookup_failed", 0) + 1
             )
             continue
 
         results.append(result)
-        logger.info(f"Batch {provider_batch_id} ({provider}): {result.status}")
+        logger.info(f"Batch {provider_batch_id} ({key}): {result.status}")
         provider_counts[result.status] = provider_counts.get(result.status, 0) + 1
 
     print("\n------------ Batch status summary ------------")
-    for provider, status_counts in counter.items():
+    for key, status_counts in counter.items():
         total = sum(status_counts.values())
-        print(f"Provider '{provider}' (Total: {total}):")
+        print(f"Processor '{key}' (Total: {total}):")
         for status, count in status_counts.items():
             print(f"  - {status}: {count}/{total}")
 

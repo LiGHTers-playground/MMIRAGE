@@ -499,7 +499,9 @@ def test_collector_main_uses_config_and_records(tmp_path, monkeypatch):
     config_path.write_text("processors: []\n", encoding="utf-8")
 
     cfg = SimpleNamespace(
-        processors=[SimpleNamespace(provider_config=OpenAIBatchConfig())]
+        processors=[
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
+        ]
     )
     captured = {}
 
@@ -559,9 +561,10 @@ def test_collector_main_uses_config_metadata_path_when_missing_cli_arg(
     cfg = SimpleNamespace(
         processors=[
             SimpleNamespace(
+                name="openai_proc",
                 provider_config=OpenAIBatchConfig(
                     metadata_output_path=str(metadata_base)
-                )
+                ),
             )
         ]
     )
@@ -609,9 +612,10 @@ def test_collector_main_raises_when_config_metadata_paths_missing(
     cfg = SimpleNamespace(
         processors=[
             SimpleNamespace(
+                name="openai_proc",
                 provider_config=OpenAIBatchConfig(
                     metadata_output_path=str(metadata_base)
-                )
+                ),
             )
         ]
     )
@@ -655,7 +659,9 @@ def test_collector_main_raises_when_metadata_provider_missing_in_config(
 
     # Config intentionally only defines openai, not mistral.
     cfg = SimpleNamespace(
-        processors=[SimpleNamespace(provider_config=OpenAIBatchConfig())]
+        processors=[
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
+        ]
     )
     monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
 
@@ -670,7 +676,7 @@ def test_collector_main_raises_when_metadata_provider_missing_in_config(
         ]
     )
     assert rc == 1
-    assert "missing from YAML batch config" in caplog.text
+    assert "which no batch_api processor in the config uses" in caplog.text
 
 
 def test_collect_and_merge_routes_multiple_providers(
@@ -708,8 +714,8 @@ def test_collect_and_merge_routes_multiple_providers(
 
     cfg = SimpleNamespace(
         processors=[
-            SimpleNamespace(provider_config=OpenAIBatchConfig()),
-            SimpleNamespace(provider_config=unit_provider_config()),
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig()),
+            SimpleNamespace(name="unit_proc", provider_config=unit_provider_config()),
         ]
     )
 
@@ -755,7 +761,7 @@ def test_collect_and_merge_routes_multiple_providers(
     assert ("batch_unit", "unit") in adapters["unit"].calls
 
 
-def test_collector_main_raises_for_duplicate_batch_provider_blocks(
+def test_collector_main_raises_for_ambiguous_unnamed_receipt(
     tmp_path, monkeypatch, caplog
 ):
     from mmirage.core.process.batch import collector
@@ -776,12 +782,12 @@ def test_collector_main_raises_for_duplicate_batch_provider_blocks(
     config_path = tmp_path / "dummy.yaml"
     config_path.write_text("processors: []\n", encoding="utf-8")
 
-    # Two blocks for one provider is the only way a loaded config can still fail
-    # resolution: every block is a validated instance by then.
+    # A receipt without a processor name is matched by provider, which is
+    # ambiguous once two batch_api processors use that provider.
     cfg = SimpleNamespace(
         processors=[
-            SimpleNamespace(provider_config=OpenAIBatchConfig()),
-            SimpleNamespace(provider_config=OpenAIBatchConfig()),
+            SimpleNamespace(name="first", provider_config=OpenAIBatchConfig()),
+            SimpleNamespace(name="second", provider_config=OpenAIBatchConfig()),
         ]
     )
     monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
@@ -797,7 +803,7 @@ def test_collector_main_raises_for_duplicate_batch_provider_blocks(
         ]
     )
     assert rc == 1
-    assert "Duplicate batch blocks found for provider 'openai'" in caplog.text
+    assert "2 batch_api processors use its provider" in caplog.text
 
 
 def test_collect_and_merge_keeps_one_row_per_position(tmp_path, monkeypatch):

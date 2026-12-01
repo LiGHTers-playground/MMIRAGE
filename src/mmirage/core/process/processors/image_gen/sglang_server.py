@@ -30,20 +30,21 @@ SGLANG_READINESS_POLL_SECONDS = 2.0
 
 def get_sglang_server_config(cfg: Any) -> Optional[SGLangBackendConfig]:
     """Return the shared server config when this run uses backend='sglang'."""
-    configs = [
-        processor.sglang
+    processors = [
+        processor
         for processor in cfg.processors
         if getattr(processor, "type", None) == "image_gen"
         and getattr(processor, "backend", None) == "sglang"
     ]
-    if not configs:
+    if not processors:
         return None
-    elif len(configs) > 1:
+    if len(processors) > 1:
+        names = ", ".join(f"'{p.name}'" for p in processors)
         raise ValueError(
-            "Only one backend='sglang' image_gen processor is supported per run"
+            "Only one backend='sglang' image_gen processor is supported per run; "
+            f"found {names}"
         )
-    else:
-        return configs[0]
+    return processors[0].sglang
 
 
 def launch_sglang_server(config: SGLangBackendConfig) -> subprocess.Popen[bytes]:

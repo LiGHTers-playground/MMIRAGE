@@ -22,6 +22,7 @@ class CustomProcessorConfig(BaseProcessorConfig):
     start_method: Literal["spawn", "fork", "forkserver"] = "spawn"
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         self.script_path = self.script_path.strip()
         self.function_name = self.function_name.strip()
 

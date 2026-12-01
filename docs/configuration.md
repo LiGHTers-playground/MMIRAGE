@@ -23,6 +23,39 @@ vision-language inference and `image_gen` for image generation. The fields below
 describe `llm` and `batch_api`; see [Image Generation](image_generation.md) for the complete
 `image_gen` processor and output reference.
 
+Every processor has a `name`, which defaults to its `type`. Outputs pick their
+processor by name (`outputs[*].processor`, which also defaults to the output's
+`type`), so two processors of the same type, e.g. a cheap and a strong
+`batch_api` model, need distinct names:
+
+```yaml
+processors:
+  - type: batch_api
+    name: cheap
+    provider: openai
+    model: gpt-4o-mini
+    metadata_output_path: /path/to/cheap_metadata.jsonl
+  - type: batch_api
+    name: strong
+    provider: openai
+    model: gpt-4o
+    metadata_output_path: /path/to/strong_metadata.jsonl
+
+processing_params:
+  outputs:
+    - name: draft
+      type: batch_api
+      processor: cheap
+      prompt: "..."
+    - name: review
+      type: batch_api
+      processor: strong
+      prompt: "..."
+```
+
+The config is rejected at load when two processors share a name, or when an
+output names a processor that is not declared or has another type.
+
 ```yaml
 processors:
   - type: llm
@@ -213,7 +246,8 @@ processing_params:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | — | Variable name made available in `output_schema` templates |
-| `type` | `str` | — | Processor type — must match a processor declared in `processors` (`llm`, `batch_api`, `image_gen` or `custom`) — or `filter` (see below) |
+| `type` | `str` | — | Processor type (`llm`, `batch_api`, `image_gen` or `custom`), or `filter` (see below) |
+| `processor` | `str` | the output's `type` | Name of the processor that computes this output; it must be declared in `processors` with the same `type`. Not used by `filter` steps |
 | `output_type` | `str` | `plain` | `"plain"` (raw text) or `"JSON"` (structured object) |
 | `prompt` | `str` | — | Jinja2 template for the LLM prompt |
 | `output_schema` | `list[str]` or `dict` | `[]` | Fields the model must produce when `output_type: JSON` (see below) |

@@ -28,6 +28,7 @@ from mmirage.core.process.batch.metadata_utils import (
     BatchMetadataRecord,
     RequestIdentity,
     _read_metadata_records,
+    config_key,
 )
 from mmirage.core.process.batch.provider_resolution import resolve_provider_configs
 from mmirage.core.process.batch.registry import BatchAdapterRegistry
@@ -45,7 +46,7 @@ _Position = Tuple[int, str, int, int, str]
 def _aggregate_batch_mappings(
     records: List[BatchMetadataRecord],
 ) -> Dict[Tuple[str, str], Dict[str, RequestIdentity]]:
-    """Group request identities by provider and provider batch ID.
+    """Group request identities by ``(config_key, provider batch ID)``.
 
     Later receipt lines for the same provider batch overwrite earlier entries for
     the same custom ID. Choosing between different batches that cover the same
@@ -54,14 +55,13 @@ def _aggregate_batch_mappings(
     aggregated: Dict[Tuple[str, str], Dict[str, RequestIdentity]] = {}
 
     for record in records:
-        provider = record.provider
         provider_batch_id = record.provider_batch_id
         mapping = record.requests
 
-        if not provider or not provider_batch_id or not mapping:
+        if not record.provider or not provider_batch_id or not mapping:
             continue
 
-        key = (provider, provider_batch_id)
+        key = (config_key(record), provider_batch_id)
         aggregated.setdefault(key, {})
 
         aggregated[key].update(mapping)
@@ -76,7 +76,7 @@ def _latest_receipt_by_batch(
     latest: Dict[Tuple[str, str], BatchMetadataRecord] = {}
 
     for record in records:
-        key = (record.provider, record.provider_batch_id)
+        key = (config_key(record), record.provider_batch_id)
         current = latest.get(key)
         if current is None or record.submitted_at_utc >= current.submitted_at_utc:
             latest[key] = record
@@ -95,8 +95,8 @@ def collect_and_merge(
 
     Args:
         records: Parsed receipt metadata containing provider batch references.
-        provider_configs: Provider-specific configuration keyed by normalized
-            provider name.
+        provider_configs: Provider configuration keyed by ``config_key`` (the
+            batch_api processor name, or the provider for old receipts).
         output_path: Destination JSONL path for the merged output.
 
     Returns:
@@ -111,17 +111,17 @@ def collect_and_merge(
     adapters: Dict[str, Any] = {}
     pair_to_results: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 
-    for provider, provider_batch_id in pair_to_mapping.keys():
-        if provider not in provider_configs:
-            raise ValueError(f"No provider config found for '{provider}'.")
+    for pair in pair_to_mapping:
+        key, provider_batch_id = pair
+        if key not in provider_configs:
+            raise ValueError(f"No provider config found for '{key}'.")
 
-        if provider not in adapters:
-            adapters[provider] = BatchAdapterRegistry.create(provider_configs[provider])
+        if key not in adapters:
+            adapters[key] = BatchAdapterRegistry.create(provider_configs[key])
 
-        pair = (provider, provider_batch_id)
-        pair_to_results[pair] = adapters[provider].retrieve_results(
+        pair_to_results[pair] = adapters[key].retrieve_results(
             provider_batch_id=provider_batch_id,
-            config=provider_configs[provider],
+            config=provider_configs[key],
         )
 
     # One row per (dataset, split, shard, source row, output): a retried shard

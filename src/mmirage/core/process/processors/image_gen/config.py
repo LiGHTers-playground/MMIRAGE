@@ -110,6 +110,7 @@ class ImageGenConfig(BaseProcessorConfig):
 
     def __post_init__(self) -> None:
         """Validate configuration."""
+        super().__post_init__()
         if self.backend not in ("external", "sglang"):
             raise ValueError(
                 f"Unsupported image_gen backend={self.backend!r}. "

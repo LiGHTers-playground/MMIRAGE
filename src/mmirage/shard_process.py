@@ -518,13 +518,18 @@ def main():
             output_tokens = metrics.output_tokens or None
             model_load_seconds = metrics.load_seconds or None
 
-            # Resolve num_gpus from the first processor config that exposes tp_size.
-            num_gpus: Optional[int] = None
-            for proc_cfg in cfg.processors:
-                tp = getattr(getattr(proc_cfg, "server_args", None), "tp_size", None)
-                if tp and tp > 0:
-                    num_gpus = int(tp)
-                    break
+            # GPUs used: the tensor-parallel size of every processor that has one.
+            tp_sizes = [
+                int(tp)
+                for proc_cfg in cfg.processors
+                if (
+                    tp := getattr(
+                        getattr(proc_cfg, "server_args", None), "tp_size", None
+                    )
+                )
+                and tp > 0
+            ]
+            num_gpus: Optional[int] = sum(tp_sizes) if tp_sizes else None
 
             # Datasets that produced 0 rows were replaced by None and never saved.
             rows_written = sum(

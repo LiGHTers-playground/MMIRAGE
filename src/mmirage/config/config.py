@@ -193,3 +193,29 @@ class MMirageConfig:
     loading_params: LoadingParams
     processing_params: ProcessingParams
     execution_params: ExecutionParams = field(default_factory=ExecutionParams)
+
+    def __post_init__(self) -> None:
+        # Outputs pick their processor by name; check the pairing at load time.
+        by_name: Dict[str, BaseProcessorConfig] = {}
+        for processor in self.processors:
+            if processor.name in by_name:
+                raise ValueError(
+                    f"Two processors are named '{processor.name}'; give each "
+                    "processor of the same type its own `name`"
+                )
+            by_name[processor.name] = processor
+        for i, output in enumerate(self.processing_params.outputs):
+            if isinstance(output, FilterStep):
+                continue
+            processor = by_name.get(output.processor)
+            if processor is None:
+                raise ValueError(
+                    f"outputs[{i}] '{output.name}' uses processor "
+                    f"'{output.processor}', which is not declared in `processors` "
+                    f"(declared: {sorted(by_name)})"
+                )
+            if processor.type != output.type:
+                raise ValueError(
+                    f"outputs[{i}] '{output.name}' has type '{output.type}' but its "
+                    f"processor '{processor.name}' has type '{processor.type}'"
+                )

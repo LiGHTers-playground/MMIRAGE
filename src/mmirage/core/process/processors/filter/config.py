@@ -49,6 +49,7 @@ class FilterStep(OutputVar):
     name: str = ""
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         expr = self.predicate.strip()
         if expr.startswith("{{") and expr.endswith("}}"):
             expr = expr[2:-2].strip()

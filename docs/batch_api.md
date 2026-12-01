@@ -56,6 +56,7 @@ These fields apply to every provider.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `name` | `str` | `batch_api` | Processor name, which outputs select with `processor:`. Give each `batch_api` processor its own name to use several, even of the same provider (see [Configuration](configuration.md#processors)). |
 | `provider` | `str` | — | Provider identifier: `"openai"` or `"anthropic"`. |
 | `max_chunk_bytes` | `int` | `52428800` | Maximum JSONL file size per batch upload (50 MB). |
 | `max_requests_per_chunk` | `int` | `null` | Optional hard cap on number of requests in a chunk. |
@@ -168,7 +169,7 @@ mmirage merge \
 
 The collector prints the run totals, and each merged row carries `input_tokens` and `output_tokens` when the provider reports usage. Token counts are unknown at submission time, so they never appear in the [benchmark report](benchmarking.md).
 
-Each merged row carries the identity of its request: `dataset_idx`, `split`, `shard_id`, `source_index` and `output_name`. There is one merged row per request, so a source row with two `batch_api` outputs gives two merged rows, told apart by `output_name`. Rows are ordered by dataset, split, shard, `source_index` and output name; every shard counts its rows from 0 within each split. When a shard was retried, its requests appear in more than one receipt: the row from the receipt submitted last is kept, unless it is an error and an earlier receipt has a successful answer for that request.
+Each merged row carries the identity of its request: `dataset_idx`, `split`, `shard_id`, `source_index` and `output_name`. There is one merged row per request, so a source row with two `batch_api` outputs gives two merged rows, told apart by `output_name`. Rows are ordered by dataset, split, shard, `source_index` and output name; every shard counts its rows from 0 within each split. Each receipt records the `processor_name` that submitted it, and `mmirage status` and `mmirage merge` query each batch with that processor's provider settings, so several `batch_api` processors can share a provider. Receipts written before processors had names are matched by provider, which fails with an error naming the provider if more than one `batch_api` processor uses it. When a shard was retried, its requests appear in more than one receipt: the row from the receipt submitted last is kept, unless it is an error and an earlier receipt has a successful answer for that request.
 
 ---
 

@@ -65,7 +65,7 @@ def _merge(tmp_path, monkeypatch, processor):
         records=_read_metadata_records(
             sorted(str(path) for path in tmp_path.glob("meta.*.jsonl"))
         ),
-        provider_configs={"unit": SimpleNamespace(provider="unit")},
+        provider_configs={"batch_api": SimpleNamespace(provider="unit")},
         output_path=str(tmp_path / "merged.jsonl"),
     )
 

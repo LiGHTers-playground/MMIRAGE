@@ -6,11 +6,10 @@ provider configuration logic can be reused by receiver and submission flows.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Dict, List, Type
 
 from mmirage.config.batch_provider import BatchProviderConfig
-from mmirage.core.process.batch.metadata_utils import BatchMetadataRecord
+from mmirage.core.process.batch.metadata_utils import BatchMetadataRecord, config_key
 from mmirage.core.process.batch.registry import PROVIDER_CONFIGS
 
 if TYPE_CHECKING:
@@ -38,49 +37,6 @@ class BatchProviderConfigRegistry:
             ValueError: If the provider is empty or unknown.
         """
         return PROVIDER_CONFIGS.get(provider)
-
-
-def _discover_required_providers(
-    metadata_records: List[BatchMetadataRecord],
-) -> List[str]:
-    providers: List[str] = []
-    seen = set()
-    for record in metadata_records:
-        provider = record.provider
-        if not provider or provider in seen:
-            continue
-        seen.add(provider)
-        providers.append(provider)
-    return providers
-
-
-def _extract_batch_provider_blocks(cfg: MMirageConfig) -> Dict[str, Dict[str, Any]]:
-    """Collect raw batch blocks keyed by provider.
-
-    Raises ValueError on duplicate provider definitions to avoid ambiguous
-    config resolution.
-    """
-    provider_blocks: Dict[str, Dict[str, Any]] = {}
-    for processor_cfg in cfg.processors:
-        raw_provider = getattr(processor_cfg, "provider_config", None)
-        if raw_provider is None:
-            continue
-
-        # The loader already resolved every block into a validated config instance.
-        raw_block = asdict(raw_provider)
-
-        provider = str(raw_block.get("provider", "")).strip().lower()
-        if not provider:
-            raise ValueError("batch config must include a non-empty provider")
-
-        if provider in provider_blocks:
-            raise ValueError(
-                f"Duplicate batch blocks found for provider '{provider}' in config processors."
-            )
-
-        provider_blocks[provider] = raw_block
-
-    return provider_blocks
 
 
 def _instantiate_provider_config(
@@ -118,57 +74,59 @@ def resolve_single_provider_config(raw_block: Dict[str, Any]) -> BatchProviderCo
 
 
 def build_all_provider_configs(cfg: "MMirageConfig") -> Dict[str, BatchProviderConfig]:
-    """Build provider configs for every batch block in the YAML.
+    """Provider config of every batch_api processor, keyed by processor name.
 
-    Raises ValueError when any provider config fails to instantiate.
+    The loader already resolved each processor's block into a validated
+    config instance, so they are used as they are.
     """
-    provider_blocks = _extract_batch_provider_blocks(cfg)
-    if not provider_blocks:
-        return {}
-
-    resolved: Dict[str, BatchProviderConfig] = {}
-    for provider, raw_block in provider_blocks.items():
-        try:
-            resolved[provider] = _instantiate_provider_config(provider, raw_block)
-        except Exception as exc:
-            raise ValueError(
-                f"Failed to instantiate batch provider config for '{provider}': {exc}"
-            ) from exc
-
-    return resolved
+    configs: Dict[str, BatchProviderConfig] = {}
+    for processor in cfg.processors:
+        provider_config = getattr(processor, "provider_config", None)
+        if isinstance(provider_config, BatchProviderConfig):
+            configs[processor.name] = provider_config
+    return configs
 
 
 def resolve_provider_configs(
     metadata_records: List[BatchMetadataRecord],
     cfg: "MMirageConfig",
 ) -> Dict[str, BatchProviderConfig]:
-    """Resolve provider configs required by receiver metadata.
+    """Provider config needed by each receipt, keyed by ``config_key(record)``.
 
-    Args:
-        metadata_records: Parsed metadata JSONL records used to discover which
-            providers are required by the receiver command.
-        cfg: Loaded YAML config object from ``load_mmirage_config``.
-
-    Returns:
-        Mapping from normalized provider name to instantiated provider config.
+    A receipt names the batch_api processor that wrote it; receipts written
+    before processors had names are matched by provider instead, which works
+    as long as only one batch_api processor uses that provider.
 
     Raises:
-        ValueError: If metadata references a provider missing from config
-            ``batch_api`` processor blocks or if provider config
-            instantiation fails.
+        ValueError: If a receipt's processor is not in the config, or its
+            provider is used by no batch_api processor or by several.
     """
-    available_configs = build_all_provider_configs(cfg)
-    required_providers = _discover_required_providers(metadata_records)
-    if not required_providers:
-        return {}
-
-    missing = [
-        provider for provider in required_providers if provider not in available_configs
-    ]
-    if missing:
-        raise ValueError(
-            "Metadata references provider(s) missing from YAML batch config: "
-            f"{missing}. Check the batch_api processor block(s)."
-        )
-
-    return {provider: available_configs[provider] for provider in required_providers}
+    by_name = build_all_provider_configs(cfg)
+    resolved: Dict[str, BatchProviderConfig] = {}
+    for record in metadata_records:
+        key = config_key(record)
+        if key in resolved:
+            continue
+        if record.processor_name:
+            if key not in by_name:
+                raise ValueError(
+                    f"Receipt for batch {record.provider_batch_id} was written by "
+                    f"batch_api processor '{key}', which is not in the config "
+                    f"(batch_api processors: {sorted(by_name)})"
+                )
+            resolved[key] = by_name[key]
+            continue
+        matches = [c for c in by_name.values() if c.provider == record.provider]
+        if not matches:
+            raise ValueError(
+                f"Receipt for batch {record.provider_batch_id} uses provider "
+                f"'{record.provider}', which no batch_api processor in the config uses"
+            )
+        if len(matches) > 1:
+            raise ValueError(
+                f"Receipt for batch {record.provider_batch_id} names no processor, and "
+                f"{len(matches)} batch_api processors use its provider "
+                f"'{record.provider}'; it can only be matched to exactly one"
+            )
+        resolved[key] = matches[0]
+    return resolved

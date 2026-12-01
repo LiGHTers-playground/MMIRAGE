@@ -70,7 +70,7 @@ class MMIRAGEMapper:
         for config in processor_configs:
             processor_cls = ProcessorRegistry.get_processor(config.type)
             logger.info(f"✅ Successfully loaded processor of type {config.type}")
-            self.processors[config.type] = processor_cls(config, context)
+            self.processors[config.name] = processor_cls(config, context)
 
     def rewrite_batch(
         self,
@@ -125,12 +125,13 @@ class MMIRAGEMapper:
                 positions = [positions[p] for p in result.kept_positions]
                 continue
 
-            if output_var.type not in self.processors:
+            if output_var.processor not in self.processors:
                 raise RuntimeError(
-                    f"Output {output_var.type} not in registered processors: {self.processors.keys()}"
+                    f"Output '{output_var.name}' uses processor "
+                    f"'{output_var.processor}', not among {sorted(self.processors)}"
                 )
 
-            processor = self.processors[output_var.type]
+            processor = self.processors[output_var.processor]
             processor.begin_batch([batch_start + p for p in positions])
             batch_environment = processor.batch_process_sample(
                 batch_environment, output_var

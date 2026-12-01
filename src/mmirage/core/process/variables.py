@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import abc
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, ClassVar, Dict, List, Literal, Optional
 
@@ -75,9 +75,16 @@ class OutputVar(BaseVar):
     Attributes:
         name: Name of the variable.
         type: Type identifier for the processor that generates this variable.
+        processor: Name of the processor that computes it. Defaults to
+            ``type``, which is also the default processor name.
     """
 
     type: str = ""
+    processor: str = field(default="", kw_only=True)
+
+    def __post_init__(self) -> None:
+        if not self.processor:
+            self.processor = self.type
 
     @abc.abstractmethod
     def is_computable(self, vars: List[BaseVar]) -> bool:

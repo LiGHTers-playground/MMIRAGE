@@ -41,9 +41,11 @@ class BatchApiProcessorConfig(BaseProcessorConfig):
     @classmethod
     def from_raw(cls, data: Dict[str, Any]) -> "BatchApiProcessorConfig":
         """Build the config from a raw YAML block, dispatching on ``provider``."""
-        block = {key: value for key, value in data.items() if key != "type"}
+        block = {k: v for k, v in data.items() if k not in ("type", "name")}
         return cls(
-            type=data["type"], provider_config=resolve_single_provider_config(block)
+            type=data["type"],
+            name=data.get("name") or "",
+            provider_config=resolve_single_provider_config(block),
         )
 
 

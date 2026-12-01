@@ -238,6 +238,7 @@ class LLMOutputVar(OutputVar):
     output_type: str = ""
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         # Surface invalid schemas at config load, not mid-shard.
         self.get_output_schema()
 

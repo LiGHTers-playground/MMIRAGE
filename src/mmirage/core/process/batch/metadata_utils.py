@@ -47,6 +47,9 @@ class BatchMetadataRecord:
     provider: str
     provider_batch_id: str
     requests: Dict[str, RequestIdentity] = field(default_factory=dict)
+    # Name of the batch_api processor that wrote the receipt; empty for
+    # receipts written before processors had names.
+    processor_name: str = ""
     shard_id: int = 0
     # ISO-8601 UTC as written by the orchestrator, so newer receipts sort later as text.
     submitted_at_utc: str = ""
@@ -93,10 +96,16 @@ class BatchMetadataRecord:
         return cls(
             provider=provider,
             provider_batch_id=provider_batch_id,
+            processor_name=str(payload.get("processor_name") or "").strip(),
             requests=requests,
             shard_id=shard_id,
             submitted_at_utc=submitted_at_utc,
         )
+
+
+def config_key(record: BatchMetadataRecord) -> str:
+    """Key of the provider config that reads ``record``: its processor, else its provider."""
+    return record.processor_name or record.provider
 
 
 def _read_metadata_records(
