@@ -126,32 +126,6 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
             self._total_input_tokens += int(meta.get("prompt_tokens") or 0)
             self._total_output_tokens += int(meta.get("completion_tokens") or 0)
 
-    def build_prompt(
-        self, prompt_template: str, vars_samples: List[VariableEnvironment]
-    ) -> List[str]:
-        """Build formatted prompts from a Jinja2 template and variable environments.
-
-        Args:
-            prompt_template: Jinja2 template string for the prompt.
-            vars_samples: List of variable environments containing values.
-
-        Returns:
-            List of formatted prompts with chat template applied.
-        """
-        prompts_for_output: List[str] = []
-        jinja_template = jinja2.Template(prompt_template)
-
-        for var in vars_samples:
-            user_prompt = [
-                {"role": "user", "content": jinja_template.render(**var.to_dict())}
-            ]
-            formatted = self.tokenizer.apply_chat_template(
-                user_prompt, tokenize=False, add_generation_prompt=True
-            )
-            prompts_for_output.append(formatted)
-
-        return prompts_for_output
-
     def _get_image_token(self) -> str:
         """Get the image token for the current chat template."""
         if not self.chat_template:
@@ -170,13 +144,8 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
         return IMAGE_TOKENS.get(self.chat_template, "<image>")
 
     @staticmethod
-    def _warn_on_schema_violation(
-        name: str, model: type[BaseModel] | None, value: Any
-    ) -> None:
-        """Warn when a parsed JSON output does not match its declared schema."""
-        if model is None:
-            return
-
+    def _schema_violation(model: type[BaseModel], value: Any) -> Optional[str]:
+        """Why ``value`` breaks the declared bounds, or None if it fits."""
         try:
             model.model_validate(value)
         except ValidationError as exc:
@@ -187,55 +156,99 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
                     details.append(f"{location}: {err['msg']}")
                 else:
                     details.append(f"{location}={err.get('input')!r}: {err['msg']}")
-            logger.warning(
-                f"Schema validation failed for '{name}'; keeping parsed value. "
-                + "; ".join(details)
-            )
+            return "; ".join(details)
+        return None
 
-    def _decode_json_value(
-        self, name: str, raw: str, constraint_model: type[BaseModel] | None
-    ) -> Any:
-        """Parse a JSON generation, falling back to an empty dict if unusable."""
+    def _with_generation(
+        self,
+        env: VariableEnvironment,
+        output_var: LLMOutputVar,
+        raw: str,
+        constraint_model: type[BaseModel] | None,
+    ) -> VariableEnvironment:
+        """``env`` with the parsed generation, or a row error if it is unusable."""
+        if output_var.output_type != "JSON":
+            return env.with_variable(output_var.name, raw)
         try:
             value = json.loads(raw)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
             preview = raw[:RAW_OUTPUT_LOG_LIMIT]
             suffix = (
                 ""
                 if len(raw) <= RAW_OUTPUT_LOG_LIMIT
                 else f" (truncated, {len(raw)} chars)"
             )
-            logger.warning(
-                f"Failed to parse JSON output for '{name}'; "
-                f"falling back to empty dict. Raw model output: {preview!r}{suffix}"
+            logger.debug("Full unparsable output for '%s': %r", output_var.name, raw)
+            return env.with_error(
+                output_var.name,
+                f"invalid JSON ({exc}); raw output: {preview!r}{suffix}",
+                type(exc).__name__,
             )
-            logger.debug("Full unparsable output for '%s': %r", name, raw)
-            return {}
-        self._warn_on_schema_violation(name, constraint_model, value)
-        return value
+        if constraint_model is not None:
+            violation = self._schema_violation(constraint_model, value)
+            if violation is not None:
+                return env.with_error(
+                    output_var.name,
+                    f"output breaks its schema bounds: {violation}",
+                    "ValidationError",
+                )
+        return env.with_variable(output_var.name, value)
+
+    def _user_content(self, template: jinja2.Template, env: VariableEnvironment) -> str:
+        """The user message: one image token per image, then the rendered prompt."""
+        text = template.render(**env.to_dict())
+        images = env.get_images()
+        if not images:
+            return text
+        return self._get_image_token() * len(images) + "\n" + text
+
+    def _generate(
+        self,
+        envs: List[VariableEnvironment],
+        prompts: List[str],
+        output_var: LLMOutputVar,
+        sampling_params: dict,
+        constraint_model: type[BaseModel] | None,
+        image_data: Optional[List[Any]] = None,
+    ) -> List[VariableEnvironment]:
+        """Generate for ``prompts``; a failed call fails each of its rows."""
+        try:
+            outputs = self.llm.generate(
+                prompt=prompts, sampling_params=sampling_params, image_data=image_data
+            )
+            if not isinstance(outputs, list) or len(outputs) != len(prompts):
+                got = len(outputs) if isinstance(outputs, list) else "non-list"
+                raise RuntimeError(f"{len(prompts)} prompts but {got} outputs")
+        except Exception as exc:  # the engine raises anything; never BaseException
+            logger.error(f"Generation failed for '{output_var.name}': {exc}")
+            return [
+                env.with_error(output_var.name, str(exc), type(exc).__name__)
+                for env in envs
+            ]
+        self._accumulate_tokens(outputs)
+        return [
+            self._with_generation(
+                env, output_var, (out.get("text") or "").strip(), constraint_model
+            )
+            for env, out in zip(envs, outputs)
+        ]
 
     @override
     def batch_process_sample(
         self, batch: List[VariableEnvironment], output_var: LLMOutputVar
     ) -> List[VariableEnvironment]:
-        """Process a batch of variable environments to generate LLM outputs.
+        """Generate ``output_var`` for every row of ``batch``.
 
-        Args:
-            batch: List of variable environments to process.
-            output_var: Output variable defining prompt and output format.
-
-        Returns:
-            List of updated variable environments with LLM-generated values.
+        Every row goes to the engine in one call; ``image_data`` is only
+        passed when a row has images, with None for text-only rows. A row
+        whose prompt cannot be
+        rendered, whose call fails, whose JSON does not parse, or whose JSON
+        breaks the declared ``min``/``max`` bounds comes back with a row error.
 
         Raises:
             ValueError: If output_type is JSON but no output_schema is defined.
-            RuntimeError: If output batch size doesn't match input batch size.
         """
-        nb_samples = len(batch)
-
-        # Prepare sampling params
-        sampling_params_output = self.sampling_params.copy()
-
+        sampling_params = self.sampling_params.copy()
         constraint_model = None
         if output_var.output_type == "JSON":
             json_schema = output_var.get_output_schema()
@@ -243,135 +256,50 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
                 raise ValueError(
                     f"Output variable {output_var.name} has output_type=JSON but no output_schema defined."
                 )
-            sampling_params_output["json_schema"] = json.dumps(
-                json_schema.model_json_schema()
-            )
+            sampling_params["json_schema"] = json.dumps(json_schema.model_json_schema())
             if output_var.has_schema_constraints():
                 constraint_model = json_schema
 
-        # Separate samples into text-only and multimodal groups
-        text_only_indices: List[int] = []
-        multimodal_indices: List[int] = []
-        for i in range(nb_samples):
-            if batch[i].has_images():
-                multimodal_indices.append(i)
-            else:
-                text_only_indices.append(i)
-
-        results: dict[int, VariableEnvironment] = {}
-
-        # Text-only batch
-        if text_only_indices:
-            text_only_envs = [batch[i] for i in text_only_indices]
-            text_only_prompts = self.build_prompt(output_var.prompt, text_only_envs)
-
+        template = jinja2.Template(output_var.prompt)
+        results: List[Optional[VariableEnvironment]] = [None] * len(batch)
+        prompts: dict[int, str] = {}
+        for i, env in enumerate(batch):
             try:
-                text_only_outputs = self.llm.generate(
-                    prompt=text_only_prompts,
-                    sampling_params=sampling_params_output,
+                content = self._user_content(template, env)
+            except jinja2.TemplateError as exc:
+                results[i] = env.with_error(
+                    output_var.name, f"prompt: {exc}", type(exc).__name__
                 )
+                continue
+            prompts[i] = self.tokenizer.apply_chat_template(
+                [{"role": "user", "content": content}],
+                tokenize=False,
+                add_generation_prompt=True,
+            )
 
-                if not isinstance(text_only_outputs, list) or len(
-                    text_only_outputs
-                ) != len(text_only_indices):
-                    raise RuntimeError(
-                        f"Mismatch between text-only prompts and outputs for '{output_var.name}': "
-                        f"{len(text_only_prompts)} vs "
-                        f"{len(text_only_outputs) if isinstance(text_only_outputs, list) else 'non-list'}"
-                    )
+        indices = list(prompts)
+        if not indices:
+            return cast(List[VariableEnvironment], results)
+        image_data = None
+        if any(batch[i].has_images() for i in indices):
+            # Aligned with the prompts: None for a text-only row, an image, or
+            # the list of a row's images.
+            image_data = [
+                (imgs[0] if len(imgs) == 1 else imgs) if imgs else None
+                for imgs in (batch[i].get_images() for i in indices)
+            ]
+        generated = self._generate(
+            [batch[i] for i in indices],
+            [prompts[i] for i in indices],
+            output_var,
+            sampling_params,
+            constraint_model,
+            image_data,
+        )
+        for i, env in zip(indices, generated):
+            results[i] = env
 
-                self._accumulate_tokens(text_only_outputs)
-
-                for local_idx, global_i in enumerate(text_only_indices):
-                    value = text_only_outputs[local_idx].get("text", "").strip()
-                    if output_var.output_type == "JSON":
-                        value = self._decode_json_value(
-                            output_var.name, value, constraint_model
-                        )
-                    results[global_i] = batch[global_i].with_variable(
-                        output_var.name, value
-                    )
-
-            except Exception as e:
-                logger.error(
-                    f"Batch generation failed for text-only samples in output '{output_var.name}': {e}"
-                )
-                for global_i in text_only_indices:
-                    empty_val = {} if output_var.output_type == "JSON" else ""
-                    results[global_i] = batch[global_i].with_variable(
-                        output_var.name, empty_val
-                    )
-
-        # Multimodal batch
-        if multimodal_indices:
-            image_token = self._get_image_token()
-            jinja_template = jinja2.Template(output_var.prompt)
-
-            multimodal_prompts: List[str] = []
-            multimodal_image_data: List[Any] = []
-
-            for global_i in multimodal_indices:
-                var_env = batch[global_i]
-                base_prompt = jinja_template.render(**var_env.to_dict())
-
-                # Format prompt with chat template
-                user_prompt = [{"role": "user", "content": base_prompt}]
-                formatted_prompt = self.tokenizer.apply_chat_template(
-                    user_prompt, tokenize=False, add_generation_prompt=True
-                )
-
-                # Append image token (common pattern for VL templates)
-                formatted_prompt = f"{formatted_prompt}\n{image_token}\n"
-                multimodal_prompts.append(formatted_prompt)
-
-                # `image_data` must be aligned 1:1 with prompts.
-                imgs = var_env.get_images()
-                if not imgs:
-                    multimodal_image_data.append(None)
-                elif len(imgs) == 1:
-                    multimodal_image_data.append(imgs[0])
-                else:
-                    multimodal_image_data.append(imgs)
-
-            try:
-                multimodal_outputs = self.llm.generate(
-                    prompt=multimodal_prompts,
-                    sampling_params=sampling_params_output,
-                    image_data=multimodal_image_data,
-                )
-
-                if not isinstance(multimodal_outputs, list) or len(
-                    multimodal_outputs
-                ) != len(multimodal_indices):
-                    raise RuntimeError(
-                        f"Mismatch between multimodal prompts and outputs for '{output_var.name}': "
-                        f"{len(multimodal_prompts)} vs "
-                        f"{len(multimodal_outputs) if isinstance(multimodal_outputs, list) else 'non-list'}"
-                    )
-
-                self._accumulate_tokens(multimodal_outputs)
-
-                for local_idx, global_i in enumerate(multimodal_indices):
-                    value = multimodal_outputs[local_idx].get("text", "").strip()
-                    if output_var.output_type == "JSON":
-                        value = self._decode_json_value(
-                            output_var.name, value, constraint_model
-                        )
-                    results[global_i] = batch[global_i].with_variable(
-                        output_var.name, value
-                    )
-
-            except Exception as e:
-                logger.error(
-                    f"Batch generation failed for multimodal samples in output '{output_var.name}': {e}"
-                )
-                for global_i in multimodal_indices:
-                    empty_val = {} if output_var.output_type == "JSON" else ""
-                    results[global_i] = batch[global_i].with_variable(
-                        output_var.name, empty_val
-                    )
-
-        return [results[i] for i in range(nb_samples)]
+        return cast(List[VariableEnvironment], results)
 
     def shutdown(self) -> None:
         """Shutdown the LLM engine."""

@@ -128,9 +128,7 @@ def _make_processor(
     return LLMProcessor(config)
 
 
-def test_json_parse_failure_logs_raw_output_and_falls_back_to_empty_dict(
-    monkeypatch, caplog
-):
+def test_json_parse_failure_is_a_row_error_with_the_raw_output(monkeypatch):
     truncated = '{"relevance": "1", "clarity": "the answer mentions sev'
     processor = _make_processor(monkeypatch, truncated)
 
@@ -143,16 +141,13 @@ def test_json_parse_failure_logs_raw_output_and_falls_back_to_empty_dict(
     )
     batch = [VariableEnvironment({"text": "some input"})]
 
-    with caplog.at_level(logging.WARNING, logger=llm_processor_module.__name__):
-        results = processor.batch_process_sample(batch, output_var)
+    (result,) = processor.batch_process_sample(batch, output_var)
 
-    assert results[0].get("scores") == {}
-    failure_logs = [
-        record.getMessage()
-        for record in caplog.records
-        if "scores" in record.getMessage() and truncated in record.getMessage()
-    ]
-    assert failure_logs, "expected a warning containing the raw model output"
+    assert result.get("scores") is None
+    assert result.error is not None
+    assert result.error.output_name == "scores"
+    assert result.error.exception_type == "JSONDecodeError"
+    assert truncated in result.error.message
 
 
 def test_valid_json_output_is_parsed(monkeypatch):
@@ -342,38 +337,32 @@ def test_has_schema_constraints_agrees_with_the_built_model(schema, expected):
     assert model_has_bounds is expected
 
 
-def test_missing_fields_are_reported_without_the_parent_dict(monkeypatch, caplog):
+def test_missing_fields_are_reported_without_the_parent_dict(monkeypatch):
     processor = _make_processor(monkeypatch, json.dumps({"relevance": 1}))
     batch = [VariableEnvironment({"text": "some input"})]
 
-    with caplog.at_level(logging.WARNING, logger=llm_processor_module.__name__):
-        results = processor.batch_process_sample(
-            batch, _json_output_var(CONSTRAINED_SCHEMA)
-        )
+    (result,) = processor.batch_process_sample(
+        batch, _json_output_var(CONSTRAINED_SCHEMA)
+    )
 
-    assert results[0].get("scores") == {"relevance": 1}
-    reported_errors = caplog.records[0].getMessage().split("keeping parsed value.")[1]
+    assert result.error is not None
+    reported_errors = result.error.message.split("bounds:")[1]
     assert "clarity: Field required" in reported_errors
     assert "relevance" not in reported_errors
 
 
-def test_out_of_range_value_logs_warning_and_keeps_value(monkeypatch, caplog):
+def test_out_of_range_value_is_a_row_error_naming_the_field(monkeypatch):
     scores = {field: 1 for field in FIELDS} | {"fluency": -1}
     processor = _make_processor(monkeypatch, json.dumps(scores))
 
     output_var = _json_output_var(CONSTRAINED_SCHEMA)
     batch = [VariableEnvironment({"text": "some input"})]
 
-    with caplog.at_level(logging.WARNING, logger=llm_processor_module.__name__):
-        results = processor.batch_process_sample(batch, output_var)
+    (result,) = processor.batch_process_sample(batch, output_var)
 
-    assert results[0].get("scores") == scores
-    violation_logs = [
-        record.getMessage()
-        for record in caplog.records
-        if "scores" in record.getMessage() and "fluency" in record.getMessage()
-    ]
-    assert violation_logs, "expected a constraint-violation warning naming the field"
+    assert result.get("scores") is None
+    assert result.error is not None
+    assert "fluency=-1" in result.error.message
 
 
 def test_unconstrained_schema_does_not_validate_parsed_output(monkeypatch, caplog):
@@ -401,3 +390,108 @@ def test_in_range_values_do_not_warn(monkeypatch, caplog):
 
     assert results[0].get("scores") == scores
     assert not caplog.records
+
+
+def _recording_processor(monkeypatch, calls, fail=False):
+    """An LLMProcessor whose engine records each call and whose chat template is visible."""
+
+    class FakeEngine:
+        def __init__(self, **_kwargs):
+            return None
+
+        def generate(self, prompt, sampling_params=None, **kwargs):
+            calls.append((list(prompt), kwargs))
+            if fail:
+                raise RuntimeError("CUDA out of memory")
+            return [{"text": "ok", "meta_info": {}} for _ in prompt]
+
+        def shutdown(self):
+            return None
+
+    class FakeTokenizer:
+        def apply_chat_template(
+            self, messages, tokenize=False, add_generation_prompt=True
+        ):
+            (message,) = messages
+            return f"<user>{message['content']}</user><assistant>"
+
+    monkeypatch.setattr(
+        llm_processor_module, "sgl", SimpleNamespace(Engine=FakeEngine), raising=False
+    )
+    monkeypatch.setattr(llm_processor_module, "SGLANG_AVAILABLE", True)
+    monkeypatch.setattr(
+        llm_processor_module.AutoTokenizer,
+        "from_pretrained",
+        classmethod(lambda *args, **kwargs: FakeTokenizer()),
+    )
+    return LLMProcessor(
+        SGLangLLMConfig(
+            type="llm",
+            server_args=SGLangServerArgs(model_path="dummy-model"),
+            chat_template="llava",
+        )
+    )
+
+
+PLAIN = LLMOutputVar(name="answer", type="llm", prompt="Q: {{ text }}")
+
+
+def _image_row(text, *images):
+    names = {f"img{i}": image for i, image in enumerate(images)}
+    return VariableEnvironment({"text": text, **names}, set(names))
+
+
+def test_image_tokens_go_in_the_user_turn_one_per_image(monkeypatch):
+    calls = []
+    processor = _recording_processor(monkeypatch, calls)
+
+    processor.batch_process_sample(
+        [_image_row("a", "/1.png", "/2.png"), VariableEnvironment({"text": "b"})],
+        PLAIN,
+    )
+
+    ((prompts, kwargs),) = calls
+    assert prompts == [
+        "<user><image><image>\nQ: a</user><assistant>",
+        "<user>Q: b</user><assistant>",
+    ]
+    assert kwargs == {"image_data": [["/1.png", "/2.png"], None]}
+
+
+def test_a_text_only_batch_passes_no_image_data(monkeypatch):
+    calls = []
+    processor = _recording_processor(monkeypatch, calls)
+
+    processor.batch_process_sample([VariableEnvironment({"text": "b"})], PLAIN)
+
+    assert calls == [(["<user>Q: b</user><assistant>"], {"image_data": None})]
+
+
+def test_a_failed_generation_fails_each_of_its_rows(monkeypatch):
+    processor = _recording_processor(monkeypatch, [], fail=True)
+
+    results = processor.batch_process_sample(
+        [VariableEnvironment({"text": "a"}), VariableEnvironment({"text": "b"})],
+        PLAIN,
+    )
+
+    assert [r.get("answer") for r in results] == [None, None]
+    assert [str(r.error) for r in results] == [
+        "answer: RuntimeError: CUDA out of memory"
+    ] * 2
+
+
+def test_a_prompt_that_cannot_render_fails_only_its_row(monkeypatch):
+    calls = []
+    processor = _recording_processor(monkeypatch, calls)
+    output_var = LLMOutputVar(name="answer", type="llm", prompt="{{ meta.a.b }}")
+
+    results = processor.batch_process_sample(
+        [VariableEnvironment({"meta": {}}), VariableEnvironment({"meta": {"a": {}}})],
+        output_var,
+    )
+
+    assert results[0].error is not None
+    assert results[0].error.exception_type == "UndefinedError"
+    assert results[1].get("answer") == "ok"
+    assert len(calls[0][0]) == 1
