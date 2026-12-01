@@ -301,15 +301,13 @@ class MistralBatchAdapter(BatchSubmissionAdapter):
 Once you have defined your config and adapter classes, register them with the MMIRAGE batch system at runtime (typically inside your application's bootstrap or initialization code):
 
 ```python
-from mmirage.core.process.batch.provider_resolution import BatchProviderConfigRegistry
-from mmirage.core.process.batch.registry import BatchAdapterRegistry
+from mmirage.core.process.batch.registry import register_batch_provider
 
-# Register the provider configuration class
-BatchProviderConfigRegistry.register("mistral", MistralBatchConfig)
-
-# Register the provider submission adapter
-BatchAdapterRegistry.register("mistral", MistralBatchAdapter)
+# The config class your YAML block builds, and the adapter that submits it.
+register_batch_provider("mistral", MistralBatchConfig, MistralBatchAdapter)
 ```
+
+`BatchProviderConfigRegistry.register` and `BatchAdapterRegistry.register` still register one half each, for existing code.
 
 ### Config Usage
 

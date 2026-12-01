@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, List, cast, override
+from typing import TYPE_CHECKING, Any, List, Optional, cast, override
 
 import jinja2
 from pydantic import BaseModel, ValidationError
@@ -31,7 +31,12 @@ if TYPE_CHECKING:
 
 from transformers import AutoTokenizer
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
+)
 from mmirage.core.process.processors.llm.config import LLMOutputVar, SGLangLLMConfig
 from mmirage.core.process.variables import VariableEnvironment
 
@@ -68,15 +73,15 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
     """
 
     def __init__(
-        self, engine_args: SGLangLLMConfig, shard_id: int = 0, **kwargs
+        self, engine_args: SGLangLLMConfig, context: Optional[ProcessorContext] = None
     ) -> None:
         """Initialize the LLM processor.
 
         Args:
             engine_args: SGLang runtime configuration.
-            shard_id: Shard index for this worker.
+            context: The worker's context.
         """
-        super().__init__(engine_args, shard_id=shard_id, **kwargs)
+        super().__init__(engine_args, context)
 
         if not SGLANG_AVAILABLE:
             raise RuntimeError(
@@ -106,19 +111,12 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
         self._total_input_tokens: int = 0
         self._total_output_tokens: int = 0
 
-    def get_load_time(self) -> float:
-        """Return the wall-clock seconds spent initializing the SGLang engine."""
-        return self._model_load_seconds
-
-    def get_token_counts(self) -> TokenCounts:
-        """Return cumulative token counts for this processor.
-
-        Returns:
-            TokenCounts object containing input and output token counts accumulated since this processor was created.
-        """
-        return TokenCounts(
+    def metrics(self) -> ProcessorMetrics:
+        """Tokens generated so far and the seconds spent loading the engine."""
+        return ProcessorMetrics(
             input_tokens=self._total_input_tokens,
             output_tokens=self._total_output_tokens,
+            load_seconds=self._model_load_seconds,
         )
 
     def _accumulate_tokens(self, outputs: list) -> None:

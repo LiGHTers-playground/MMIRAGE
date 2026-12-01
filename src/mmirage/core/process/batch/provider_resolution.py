@@ -11,56 +11,33 @@ from typing import TYPE_CHECKING, Any, Dict, List, Type
 
 from mmirage.config.batch_provider import BatchProviderConfig
 from mmirage.core.process.batch.metadata_utils import BatchMetadataRecord
+from mmirage.core.process.batch.registry import PROVIDER_CONFIGS
 
 if TYPE_CHECKING:
     from mmirage.config.config import MMirageConfig
 
 
 class BatchProviderConfigRegistry:
-    """Registry for provider-specific batch config classes.
-
-    Built-ins are registered lazily to avoid import cycles and keep config
-    resolution available in lightweight contexts.
-    """
-
-    _registry: Dict[str, Type[BatchProviderConfig]] = {}
-    _bootstrapped: bool = False
-
-    @classmethod
-    def _bootstrap_builtin_configs(cls) -> None:
-        if cls._bootstrapped:
-            return
-
-        from mmirage.config.anthropic_batch import AnthropicBatchConfig
-        from mmirage.config.openai_batch import OpenAIBatchConfig
-
-        cls.register("anthropic", AnthropicBatchConfig)
-        cls.register("openai", OpenAIBatchConfig)
-        cls._bootstrapped = True
+    """Provider config classes by provider name; see ``register_batch_provider``."""
 
     @classmethod
     def register(cls, provider: str, config_cls: Type[BatchProviderConfig]) -> None:
-        provider_key = provider.strip().lower()
-        if not provider_key:
-            raise ValueError("provider must be a non-empty string")
-        cls._registry[provider_key] = config_cls
+        """Register a config class alone; prefer ``register_batch_provider``."""
+        PROVIDER_CONFIGS.register(provider, config_cls)
 
     @classmethod
     def clear(cls) -> None:
-        cls._registry.clear()
-        cls._bootstrapped = False
+        """Forget registered configs (built-ins come back on lookup). For tests."""
+        PROVIDER_CONFIGS.clear()
 
     @classmethod
     def get_config_cls(cls, provider: str) -> Type[BatchProviderConfig]:
-        cls._bootstrap_builtin_configs()
-        provider_key = provider.strip().lower()
-        if not provider_key:
-            raise ValueError("provider must be a non-empty string")
-        if provider_key in cls._registry:
-            return cls._registry[provider_key]
-        raise ValueError(
-            f"Unknown batch provider '{provider}'. Available providers: {list(cls._registry.keys())}"
-        )
+        """Return the config class registered for ``provider``.
+
+        Raises:
+            ValueError: If the provider is empty or unknown.
+        """
+        return PROVIDER_CONFIGS.get(provider)
 
 
 def _discover_required_providers(

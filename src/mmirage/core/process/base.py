@@ -1,11 +1,12 @@
 """Base classes and registry for processors in MMIRAGE."""
 
 import abc
-from dataclasses import dataclass
-from importlib import import_module
-from typing import Callable, Generic, List, Type, TypeVar
+import uuid
+from dataclasses import dataclass, field
+from typing import Callable, Generic, List, Optional, Type, TypeVar
 
 from mmirage.core.process.variables import OutputVar, VariableEnvironment
+from mmirage.registry import Registry
 
 
 @dataclass
@@ -22,15 +23,33 @@ class BaseProcessorConfig:
     type: str
 
 
-C = TypeVar("C", bound=OutputVar)
+@dataclass(frozen=True)
+class ProcessorContext:
+    """What a processor needs to know about the worker running it.
+
+    Attributes:
+        shard_id: Shard processed by this worker.
+        run_id: Short id shared by every processor of the worker, used to name
+            the files one run writes (receipts, exported prompts).
+        export_prompts_path: Value of ``--export-prompts``: batch processors
+            write their requests there instead of submitting them.
+    """
+
+    shard_id: int = 0
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:6])
+    export_prompts_path: Optional[str] = None
 
 
 @dataclass
-class TokenCounts:
-    """Cumulative token counts from LLM processors."""
+class ProcessorMetrics:
+    """Counters a processor reports for the shard's statistics."""
 
-    input_tokens: int
-    output_tokens: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    load_seconds: float = 0.0
+
+
+C = TypeVar("C", bound=OutputVar)
 
 
 class BaseProcessor(abc.ABC, Generic[C]):
@@ -44,32 +63,27 @@ class BaseProcessor(abc.ABC, Generic[C]):
 
     Attributes:
         config: Configuration object for this processor.
+        context: The worker's context (shard, run id, export path).
     """
 
     def __init__(
-        self, config: BaseProcessorConfig, shard_id: int = 0, **kwargs
+        self, config: BaseProcessorConfig, context: Optional[ProcessorContext] = None
     ) -> None:
         """Initialize the processor with configuration.
 
         Args:
             config: Configuration object for this processor.
-            shard_id: Optional shard identifier accepted for compatibility
-                with callers that forward it during processor construction.
-            **kwargs: Additional keyword arguments. Any unexpected keyword
-                arguments will raise ``TypeError``.
-
-        Raises:
-            TypeError: If unexpected keyword arguments are provided.
+            context: The worker's context. Defaults to shard 0, a fresh run id
+                and no prompt export.
         """
-        if kwargs:
-            unexpected_args = ", ".join(sorted(kwargs))
-            raise TypeError(
-                f"Unexpected keyword argument(s) for "
-                f"{self.__class__.__name__}: {unexpected_args}"
-            )
         super().__init__()
         self.config = config
-        self.shard_id = shard_id
+        self.context = context if context is not None else ProcessorContext()
+
+    @property
+    def shard_id(self) -> int:
+        """Shard processed by this worker."""
+        return self.context.shard_id
 
     @abc.abstractmethod
     def batch_process_sample(
@@ -108,31 +122,10 @@ class BaseProcessor(abc.ABC, Generic[C]):
 
     def finalize(self) -> None:
         """Optional lifecycle hook; override when a processor buffers state."""
-        pass
 
-    @abc.abstractmethod
-    def get_token_counts(self) -> TokenCounts:
-        """Get cumulative token counts from this processor.
-
-        Returns:
-            TokenCounts object containing input and output token counts.
-
-        Raises:
-            NotImplementedError: If not implemented by subclass.
-        """
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def get_load_time(self) -> float:
-        """Get the time taken to load any necessary resources (e.g., models).
-
-        Returns:
-            Time in seconds taken to load resources.
-
-        Raises:
-            NotImplementedError: If not implemented by subclass.
-        """
-        raise NotImplementedError()
+    def metrics(self) -> ProcessorMetrics:
+        """Counters for the shard's statistics; zero unless overridden."""
+        return ProcessorMetrics()
 
     def shutdown(self) -> None:
         """Release any resources held by this processor.
@@ -143,30 +136,33 @@ class BaseProcessor(abc.ABC, Generic[C]):
 
 
 class ProcessorRegistry:
-    """Registry for managing and accessing available processors.
+    """Processor classes, with their config and output variable classes, by type.
 
-    Provides a centralized registry for processor classes, their
-    configuration classes, and their output variable classes.
-
-    Attributes:
-        _registry: Mapping from processor name to registered processor class.
-        _config_registry: Mapping from processor name to its configuration class.
-        _output_var_registry: Mapping from processor name to its output variable class.
+    Config and output variable classes are registered when the config modules
+    are imported, so loading a YAML never imports a processor implementation;
+    built-in implementations are imported on first use.
     """
 
-    _registry = dict()
-    _config_registry = dict()
-    _output_var_registry = dict()
-
-    # Import processor implementations lazily because they may depend on heavy
-    # libraries (torch/transformers). Config/output-var types are registered via
-    # mmirage.config.utils importing the relevant config modules.
-    _lazy_processor_imports = {
-        "llm": "mmirage.core.process.processors.llm.llm_processor",
-        "image_gen": "mmirage.core.process.processors.image_gen.image_gen_processor",
-        "custom": "mmirage.core.process.processors.custom.custom_processor",
-        "batch_api": "mmirage.core.process.processors.batch_api.batch_api_processor",
-    }
+    _processors: Registry[Type[BaseProcessor]] = Registry(
+        "processor",
+        lazy={
+            "llm": "mmirage.core.process.processors.llm.llm_processor:LLMProcessor",
+            "image_gen": (
+                "mmirage.core.process.processors.image_gen.image_gen_processor"
+                ":ImageGenProcessor"
+            ),
+            "custom": (
+                "mmirage.core.process.processors.custom.custom_processor"
+                ":CustomProcessor"
+            ),
+            "batch_api": (
+                "mmirage.core.process.processors.batch_api.batch_api_processor"
+                ":BatchApiProcessor"
+            ),
+        },
+    )
+    _configs: Registry[Type[BaseProcessorConfig]] = Registry("processor config")
+    _output_vars: Registry[Type[OutputVar]] = Registry("processor output variable")
 
     @classmethod
     def register_types(
@@ -176,14 +172,8 @@ class ProcessorRegistry:
         output_var_cls: Type[OutputVar],
     ) -> None:
         """Register config/output-var types without importing processor implementations."""
-        cls._config_registry[name] = config_cls
-        cls._output_var_registry[name] = output_var_cls
-
-    @classmethod
-    def _maybe_import_processor(cls, name: str) -> None:
-        module = cls._lazy_processor_imports.get(name)
-        if module:
-            import_module(module)
+        cls._configs.register(name, config_cls)
+        cls._output_vars.register(name, output_var_cls)
 
     @classmethod
     def register(
@@ -191,8 +181,8 @@ class ProcessorRegistry:
         name: str,
         config_cls: Type[BaseProcessorConfig],
         output_var_cls: Type[OutputVar],
-    ) -> Callable:
-        """Register a processor class with its associated classes.
+    ) -> Callable[[Type[BaseProcessor]], Type[BaseProcessor]]:
+        """Class decorator registering a processor with its associated classes.
 
         Args:
             name: String identifier for the processor.
@@ -203,10 +193,9 @@ class ProcessorRegistry:
             Decorator function to register the processor class.
         """
 
-        def inner_register(clazz):
-            cls._registry[name] = clazz
-            cls._config_registry[name] = config_cls
-            cls._output_var_registry[name] = output_var_cls
+        def inner_register(clazz: Type[BaseProcessor]) -> Type[BaseProcessor]:
+            cls.register_types(name, config_cls, output_var_cls)
+            cls._processors.register(name, clazz)
             return clazz
 
         return inner_register
@@ -215,86 +204,33 @@ class ProcessorRegistry:
     def get_processor(cls, name: str) -> Type[BaseProcessor]:
         """Get a registered processor class by name.
 
-        Args:
-            name: String identifier of the processor.
-
-        Returns:
-            The registered processor class.
-
         Raises:
             ValueError: If no processor is registered under the given name.
         """
-        if name not in cls._registry:
-            cls._maybe_import_processor(name)
+        return cls._processors.get(name)
 
-        if name not in cls._registry:
-            raise ValueError(
-                f"Processor {name} not registered. Available processors are {list(cls._registry.keys())}"
-            )
-
-        return cls._registry[name]
+    @classmethod
+    def _types_of(cls, name: str) -> None:
+        # A processor module registers its types on import: import it if needed.
+        if name not in cls._configs and name in cls._processors.names():
+            cls._processors.get(name)
 
     @classmethod
     def get_config_cls(cls, name: str) -> Type[BaseProcessorConfig]:
         """Get a registered configuration class by processor name.
 
-        Args:
-            name: String identifier of the processor.
-
-        Returns:
-            The registered configuration class.
-
         Raises:
             ValueError: If no processor is registered under the given name.
         """
-        if name not in cls._config_registry:
-            cls._maybe_import_processor(name)
-
-        if name not in cls._config_registry:
-            raise ValueError(
-                f"Processor {name} not registered. Available processors are {list(cls._config_registry.keys())}"
-            )
-
-        return cls._config_registry[name]
+        cls._types_of(name)
+        return cls._configs.get(name)
 
     @classmethod
     def get_output_var_cls(cls, name: str) -> Type[OutputVar]:
         """Get a registered output variable class by processor name.
 
-        Args:
-            name: String identifier of the processor.
-
-        Returns:
-            The registered output variable class.
-
         Raises:
             ValueError: If no processor is registered under the given name.
         """
-        if name not in cls._output_var_registry:
-            cls._maybe_import_processor(name)
-
-        if name not in cls._output_var_registry:
-            raise ValueError(
-                f"Processor {name} not registered. Available processors are {list(cls._output_var_registry.keys())}"
-            )
-
-        return cls._output_var_registry[name]
-
-
-class AutoProcessor:
-    """Factory class for instantiating processors by name."""
-
-    @classmethod
-    def from_name(cls, name: str) -> Type[BaseProcessor]:
-        """Retrieve a processor class by its registered name.
-
-        Args:
-            name: The registry name of the processor.
-
-        Returns:
-            The registered processor class.
-
-        Raises:
-            ValueError: If no processor is registered under the given name.
-        """
-        return ProcessorRegistry.get_processor(name)
+        cls._types_of(name)
+        return cls._output_vars.get(name)

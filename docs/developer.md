@@ -103,7 +103,7 @@ pyright also runs in CI on every pull request. Known type errors are silenced li
 - **`config/`** — Pure dataclasses, minimal imports. No heavy ML libraries allowed.
 - **`core/`** — Implementation. Heavy imports (torch, sglang) are allowed but must stay inside the module, not at the top of `config.py`.
 - **`cli_utils/`** — Thin helpers used by the CLI only.
-- **Registries** — New loaders/processors must self-register using `@DataLoaderRegistry.register` or `@ProcessorRegistry.register` at module import time.
+- **Registries** — New loaders/processors must self-register using `@DataLoaderRegistry.register` or `@ProcessorRegistry.register` at module import time. All registries are built on `mmirage.registry.Registry`: registering a different object under a taken name is an error, and an unknown name lists the available ones.
 
 ---
 
@@ -143,8 +143,18 @@ class MyLoader(BaseDataLoader[MyLoaderConfig]):
 
 1. Create a directory under `src/mmirage/core/process/processors/yourname/`.
 2. Define a config dataclass inheriting from `BaseProcessorConfig` and an `OutputVar` subclass.
-3. Implement `BaseProcessor` and register with `@ProcessorRegistry.register("yourname")`.
+3. Implement `BaseProcessor` and register with `@ProcessorRegistry.register("yourname", YourConfig, YourOutputVar)`. In the config module, also call `ProcessorRegistry.register_types("yourname", YourConfig, YourOutputVar)`, so that loading a YAML never imports the implementation.
 4. Import the config module in `src/mmirage/config/utils.py`.
+
+A processor is built as `YourProcessor(config, context)`. `context` is a `ProcessorContext` shared by every processor of the worker: `shard_id`, a short `run_id` for naming the files of one run, and `export_prompts_path` (the `--export-prompts` value). Only `batch_process_sample` is required; override the optional hooks you need:
+
+| Method | Called |
+|---|---|
+| `begin_split(dataset_idx, split)` | Before the rows of each dataset split are mapped |
+| `begin_batch(source_indices)` | Before each `batch_process_sample`, with the rows' positions in the split |
+| `finalize()` | After each dataset, to flush buffered work |
+| `metrics()` | At the end of the shard: return a `ProcessorMetrics` (tokens in and out, load seconds) |
+| `shutdown()` | Once, when the shard ends or fails |
 
 ---
 

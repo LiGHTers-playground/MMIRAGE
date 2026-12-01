@@ -6,11 +6,16 @@ import logging
 import multiprocessing
 import os
 import time
-from typing import Any, List
+from typing import Any, List, Optional
 
 from pebble import ProcessExpired, ProcessPool
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
+)
 from mmirage.core.process.processors.custom.config import (
     CustomOutputVar,
     CustomProcessorConfig,
@@ -24,6 +29,7 @@ from mmirage.core.process.variables import VariableEnvironment
 logger = logging.getLogger(__name__)
 
 
+@ProcessorRegistry.register("custom", CustomProcessorConfig, CustomOutputVar)
 class CustomProcessor(BaseProcessor[CustomOutputVar]):
     """Processor that runs user-provided Python scripts in a persistent, isolated process pool.
 
@@ -31,18 +37,20 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
     isolates them from the parent's state) and misbehaving scripts trip a circuit breaker.
     """
 
-    def __init__(self, config: CustomProcessorConfig, shard_id: int = 0) -> None:
+    def __init__(
+        self, config: CustomProcessorConfig, context: Optional[ProcessorContext] = None
+    ) -> None:
         """Initialize the processor and eagerly start the worker pool.
 
         Args:
             config: Custom module configuration.
-            shard_id: Shard index for this worker.
+            context: The worker's context.
 
         Raises:
             FileNotFoundError: If ``config.script_path`` does not exist.
         """
         start_time = time.time()
-        super().__init__(config=config, shard_id=shard_id)
+        super().__init__(config, context)
         self.config: CustomProcessorConfig = config
         self._error_count = 0
         self._timeout_count = 0
@@ -173,15 +181,6 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
         self._pool.join()
         raise RuntimeError(f"Custom processor circuit breaker tripped: {reason}")
 
-    def get_token_counts(self) -> TokenCounts:
-        """Return zero token counts as this is not an LLM processor."""
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
-    def get_load_time(self) -> float:
-        """Return the time taken to initialize the processor and its pool."""
-        return self._load_time
-
-
-ProcessorRegistry.register("custom", CustomProcessorConfig, CustomOutputVar)(
-    CustomProcessor
-)
+    def metrics(self) -> ProcessorMetrics:
+        """Seconds spent starting the worker pool."""
+        return ProcessorMetrics(load_seconds=self._load_time)

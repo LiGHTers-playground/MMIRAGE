@@ -60,6 +60,7 @@ src/mmirage/
 ├── shard_process.py         Single-shard processing script
 ├── shard_utils.py           Shard state, atomic saves, GPU polling, benchmarking
 ├── merge_shards.py          Post-processing: merge shard_* dirs into one dataset
+├── registry.py              Registry: name-to-object registry used by every registry
 │
 ├── config/                  Configuration layer (pure dataclasses, no heavy deps)
 │   ├── config.py            MMirageConfig, ExecutionParams, ProcessingParams
@@ -83,7 +84,7 @@ src/mmirage/
     │
     ├── process/             Data transformation
     │   ├── variables.py     InputVar, OutputVar, VariableEnvironment, JMESPath cache
-    │   ├── base.py          BaseProcessor, ProcessorRegistry, TokenCounts
+    │   ├── base.py          BaseProcessor, ProcessorContext, ProcessorMetrics, ProcessorRegistry
     │   ├── mapper.py        MMIRAGEMapper — orchestrates variables through processors
     │   ├── processors/
     │   │   ├── llm/
@@ -104,7 +105,7 @@ src/mmirage/
     │       ├── chunking.py           Request chunking (byte/count limits)
     │       ├── collector.py          Response collection and result joining
     │       ├── status_checker.py     Batch job polling
-    │       └── registry.py           Adapter registry
+    │       └── registry.py           Batch provider registries, register_batch_provider
     │
     └── writer/
         └── renderer.py      TemplateRenderer — Jinja2 output_schema rendering
@@ -144,7 +145,7 @@ The `BatchApiProcessor` delegates request submission to the batch orchestrator:
 ## Key Design Decisions
 
 ### Registry pattern for loaders and processors
-Both `DataLoaderRegistry` and `ProcessorRegistry` use a decorator-based registry. New loaders/processors self-register at import time, keeping the core pipeline agnostic of concrete implementations.
+Both `DataLoaderRegistry` and `ProcessorRegistry` use a decorator-based registry. New loaders/processors self-register at import time, keeping the core pipeline agnostic of concrete implementations. Every registry, batch providers included, is a `mmirage.registry.Registry`; built-in processors and batch providers are listed there as `"module:attribute"` and imported on first use, so loading a config imports no heavy library.
 
 ### Dacite + dataclasses for config
 All configuration is expressed as plain Python dataclasses. `dacite` converts the raw YAML dict into typed objects, providing structural validation without a heavy schema library at runtime.

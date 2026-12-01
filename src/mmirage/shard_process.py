@@ -17,6 +17,7 @@ from mmirage.config.loading import LoadingParams
 from mmirage.config.utils import load_mmirage_config
 from mmirage.core.loader.base import DatasetLike
 from mmirage.core.loader.utils import load_datasets_from_configs
+from mmirage.core.process.base import ProcessorContext
 from mmirage.core.process.mapper import MMIRAGEMapper
 from mmirage.core.process.variables import OutputVar
 from mmirage.core.writer.renderer import TemplateRenderer
@@ -404,8 +405,9 @@ def main():
             cfg.processors,
             processing_params.inputs,
             processing_params.outputs,
-            export_prompts_dir=args.export_prompts,
-            shard_id=shard_id,
+            context=ProcessorContext(
+                shard_id=shard_id, export_prompts_path=args.export_prompts
+            ),
         )
         renderer = TemplateRenderer(processing_params.output_schema)
 
@@ -511,10 +513,10 @@ def main():
             )
 
             # Collect token counts accumulated by LLM processor(s).
-            token_counts = mapper.get_token_counts()
-            input_tokens = token_counts.input_tokens or None
-            output_tokens = token_counts.output_tokens or None
-            model_load_seconds = mapper.get_load_time() or None
+            metrics = mapper.metrics()
+            input_tokens = metrics.input_tokens or None
+            output_tokens = metrics.output_tokens or None
+            model_load_seconds = metrics.load_seconds or None
 
             # Resolve num_gpus from the first processor config that exposes tp_size.
             num_gpus: Optional[int] = None

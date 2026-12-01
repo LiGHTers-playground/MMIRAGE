@@ -14,7 +14,12 @@ from typing import Any, Dict, List, Optional, override
 
 import jinja2
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
+)
 from mmirage.core.process.processors.image_gen.backends.base import (
     ImageGenerationBackend,
 )
@@ -93,8 +98,10 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
       images through directly (``output_mode="pil"``).
     """
 
-    def __init__(self, config: ImageGenConfig, shard_id: int = 0, **kwargs) -> None:
-        super().__init__(config, shard_id=shard_id, **kwargs)
+    def __init__(
+        self, config: ImageGenConfig, context: Optional[ProcessorContext] = None
+    ) -> None:
+        super().__init__(config, context)
 
         _load_start = time.monotonic()
         self._backend: ImageGenerationBackend = _create_backend(config)
@@ -107,7 +114,7 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         self._file_format = config.file_format.lower()
         os.makedirs(self._output_dir, exist_ok=True)
 
-        self._shard_id = shard_id
+        self._shard_id = self.shard_id
         # Counts the total number of samples processed by this instance.
         # Used to derive shard-local sample indices for filenames and seeds.
         self._sample_counter = 0
@@ -437,20 +444,12 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
             )
 
     @override
-    def get_token_counts(self) -> TokenCounts:
-        """Return token counts for this processor.
-
-        Image generation does not produce LLM token accounting, so this
-        processor always reports zero tokens.
-        """
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
     @override
-    def get_load_time(self) -> float:
-        """Return the time spent initializing the image generation backend."""
-        return self._model_load_seconds
-
     @override
+    def metrics(self) -> ProcessorMetrics:
+        """Seconds spent setting up the image backend."""
+        return ProcessorMetrics(load_seconds=self._model_load_seconds)
+
     def shutdown(self) -> None:
         """Release backend resources (GPU memory, HTTP connections, …)."""
         self._backend.shutdown()

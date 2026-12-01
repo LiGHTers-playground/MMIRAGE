@@ -7,7 +7,11 @@ from typing import List, Optional, Union
 
 from PIL import Image
 
-from mmirage.core.loader.base import AutoDataLoader, BaseDataLoaderConfig, DatasetLike
+from mmirage.core.loader.base import (
+    BaseDataLoaderConfig,
+    DataLoaderRegistry,
+    DatasetLike,
+)
 
 
 def load_datasets_from_configs(
@@ -36,7 +40,7 @@ def load_datasets_from_configs(
         try:
             loader = loader_by_type.get(ds_config.type)
             if loader is None:
-                loader = AutoDataLoader.from_name(ds_config.type)()
+                loader = DataLoaderRegistry.get_loader(ds_config.type)()
                 loader_by_type[ds_config.type] = loader
             ds = loader.from_config(ds_config)
         except Exception as e:

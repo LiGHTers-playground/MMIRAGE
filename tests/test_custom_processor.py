@@ -8,7 +8,7 @@ import pytest
 from pebble import ProcessExpired
 
 from mmirage.config.utils import load_mmirage_config
-from mmirage.core.process.base import AutoProcessor
+from mmirage.core.process.base import ProcessorRegistry
 from mmirage.core.process.processors.custom import worker
 from mmirage.core.process.processors.custom.config import (
     CustomOutputVar,
@@ -109,8 +109,8 @@ def test_config_registration_and_loading(tmp_path, dummy_script):
 
 
 def test_lazy_processor_lookup():
-    """Verify the AutoProcessor resolves the string 'custom' to the CustomProcessor class."""
-    processor_class = AutoProcessor.from_name("custom")
+    """Verify the processor registry resolves the string 'custom' to the CustomProcessor class."""
+    processor_class = ProcessorRegistry.get_processor("custom")
     assert processor_class is CustomProcessor
 
 

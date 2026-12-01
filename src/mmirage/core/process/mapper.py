@@ -4,10 +4,11 @@ import logging
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 
 from mmirage.core.process.base import (
-    AutoProcessor,
     BaseProcessor,
     BaseProcessorConfig,
-    TokenCounts,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
 )
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import (
@@ -37,8 +38,7 @@ class MMIRAGEMapper:
         processor_configs: List[BaseProcessorConfig],
         input_vars: List[InputVar],
         output_vars: List[OutputVar],
-        export_prompts_dir: Optional[str] = None,
-        shard_id: int = 0,
+        context: Optional[ProcessorContext] = None,
     ) -> None:
         """Initialize the MMIRAGE mapper.
 
@@ -46,8 +46,8 @@ class MMIRAGEMapper:
             processor_configs: List of processor configurations.
             input_vars: List of input variable definitions.
             output_vars: List of output variable definitions.
-            export_prompts_dir: Value of --export-prompts.
-            shard_id: Shard index for this worker, forwarded to processors.
+            context: The worker's context, shared by every processor: shard,
+                run id, and the ``--export-prompts`` path. Defaults to shard 0.
         """
         # Rows of the current dataset split seen so far, reset by begin_split.
         self._rows_in_split = 0
@@ -66,15 +66,11 @@ class MMIRAGEMapper:
         self.rows_dropped_by_error: Dict[int, int] = {i: 0 for i in filter_indices}
         self._warned: Set[int] = set()
 
+        context = context if context is not None else ProcessorContext()
         for config in processor_configs:
-            processor_cls = AutoProcessor.from_name(config.type)
+            processor_cls = ProcessorRegistry.get_processor(config.type)
             logger.info(f"✅ Successfully loaded processor of type {config.type}")
-
-            if hasattr(config, "export_prompts_dir"):
-                # Item 8 of #61 hands this to the processor instead of writing
-                # it onto a config object that has no such field.
-                config.export_prompts_dir = export_prompts_dir  # pyright: ignore[reportAttributeAccessIssue]
-            self.processors[config.type] = processor_cls(config, shard_id=shard_id)
+            self.processors[config.type] = processor_cls(config, context)
 
     def rewrite_batch(
         self,
@@ -186,30 +182,14 @@ class MMIRAGEMapper:
                     f"every one of its {seen} rows; the predicate is wrong, not the data"
                 )
 
-    def get_token_counts(self) -> TokenCounts:
-        """Return cumulative token counts aggregated across all LLM processors.
-
-        Sums ``input_tokens`` and ``output_tokens`` from every processor that
-        exposes a ``get_token_counts()`` method (i.e., ``LLMProcessor``).
-
-        Returns:
-            TokenCounts with ``input_tokens`` and ``output_tokens`` fields.
-        """
-        total_input = 0
-        total_output = 0
-        for proc in self.processors.values():
-            if hasattr(proc, "get_token_counts"):
-                counts = proc.get_token_counts()
-                total_input += counts.input_tokens
-                total_output += counts.output_tokens
-        return TokenCounts(input_tokens=total_input, output_tokens=total_output)
-
-    def get_load_time(self) -> float:
-        """Return total model-loading time (seconds) summed across all LLM processors."""
-        total = 0.0
-        for proc in self.processors.values():
-            if hasattr(proc, "get_load_time"):
-                total += proc.get_load_time()
+    def metrics(self) -> ProcessorMetrics:
+        """Sum of every processor's metrics."""
+        total = ProcessorMetrics()
+        for processor in self.processors.values():
+            metrics = processor.metrics()
+            total.input_tokens += metrics.input_tokens
+            total.output_tokens += metrics.output_tokens
+            total.load_seconds += metrics.load_seconds
         return total
 
     def begin_split(self, dataset_idx: int, split: str) -> None:
