@@ -14,7 +14,11 @@ from mmirage.core.process.batch.adapter import (
     BatchSubmissionAdapter,
     BatchSubmissionResult,
 )
-from mmirage.core.process.batch.chunking import BatchRequestChunker, RequestChunk
+from mmirage.core.process.batch.chunking import (
+    ChunkAccumulator,
+    ClosedChunk,
+    RequestChunk,
+)
 from mmirage.core.process.batch.metadata_utils import RECEIPT_VERSION, RequestIdentity
 
 
@@ -22,6 +26,8 @@ from mmirage.core.process.batch.metadata_utils import RECEIPT_VERSION, RequestId
 class _PendingRequest:
     request: Dict[str, Any]
     identity: RequestIdentity
+    # Serialized size, estimated once when the request is added.
+    size: int
 
 
 class BatchSubmissionOrchestrator:
@@ -38,15 +44,15 @@ class BatchSubmissionOrchestrator:
         self.adapter = adapter
         self.config = config
         self.shard_id = shard_id
-        self.chunker = BatchRequestChunker(adapter=adapter, config=config)
         self._export_prompts_path = export_prompts_path
         self._export_batch_prefix = export_batch_prefix
-        self._pending: List[_PendingRequest] = []
+        # The open chunk: requests waiting for more to fill it.
+        self._chunks: ChunkAccumulator[_PendingRequest] = ChunkAccumulator(config)
         self._chunk_counter = 0
 
     @property
     def pending_count(self) -> int:
-        return len(self._pending)
+        return len(self._chunks.items)
 
     def add_requests(
         self,
@@ -67,6 +73,7 @@ class BatchSubmissionOrchestrator:
         if len(requests) != len(source_indices):
             raise ValueError("requests and source_indices must have identical lengths")
 
+        ready: List[ClosedChunk[_PendingRequest]] = []
         for request, source_index in zip(requests, source_indices):
             identity = RequestIdentity(
                 dataset_idx=dataset_idx,
@@ -74,54 +81,46 @@ class BatchSubmissionOrchestrator:
                 source_index=source_index,
                 output_name=output_name,
             )
-            self._pending.append(_PendingRequest(request=request, identity=identity))
+            entry = _PendingRequest(
+                request=request,
+                identity=identity,
+                size=self.adapter.estimate_request_bytes(request),
+            )
+            ready.extend(self._chunks.add(entry, entry.size))
+        # A chunk that is already full need not wait for the next call.
+        if self._chunks.is_full():
+            last = self._chunks.flush()
+            if last is not None:
+                ready.append(last)
 
-        return self._emit_ready_chunks(
-            model_params_snapshot=model_params_snapshot,
-            finalize=False,
-        )
+        return self._submit_chunks(ready, model_params_snapshot, "full_chunk")
 
     def finalize(
         self,
         model_params_snapshot: Optional[Dict[str, Any]] = None,
     ) -> List[BatchSubmissionResult]:
         """Flush all remaining requests at end-of-dataset lifecycle."""
-        return self._emit_ready_chunks(
-            model_params_snapshot=model_params_snapshot,
-            finalize=True,
+        last = self._chunks.flush()
+        return self._submit_chunks(
+            [last] if last is not None else [], model_params_snapshot, "finalize"
         )
 
-    def _emit_ready_chunks(
+    def _submit_chunks(
         self,
+        chunks: List[ClosedChunk[_PendingRequest]],
         model_params_snapshot: Optional[Dict[str, Any]],
-        finalize: bool = False,
+        flush_reason: str,
     ) -> List[BatchSubmissionResult]:
-        if not self._pending:
-            return []
-
-        pending_requests = [entry.request for entry in self._pending]
-        chunks = self.chunker.chunk_requests(pending_requests)
-        chunk_groups = self._split_pending_entries_by_chunks(chunks)
-
-        groups_to_submit: List[tuple[List[_PendingRequest], RequestChunk]] = []
-        groups_to_keep: List[_PendingRequest] = []
-
-        if finalize:
-            groups_to_submit = chunk_groups
-        elif chunk_groups:
-            groups_to_submit = chunk_groups[:-1]
-            tail_entries, tail_chunk = chunk_groups[-1]
-            if self._is_complete_chunk(tail_chunk):
-                groups_to_submit.append((tail_entries, tail_chunk))
-            else:
-                groups_to_keep = list(tail_entries)
-
-        self._pending = groups_to_keep
-
         submission_results: List[BatchSubmissionResult] = []
-        for chunk_entries, request_chunk in groups_to_submit:
+        for chunk in chunks:
+            chunk_entries = chunk.items
+            request_chunk = RequestChunk(
+                requests=[entry.request for entry in chunk_entries],
+                total_bytes=chunk.total_bytes,
+                has_oversized_request=chunk.has_oversized_request,
+            )
             chunk_id = self._next_chunk_id()
-            requests = [entry.request for entry in chunk_entries]
+            requests = request_chunk.requests
             if self._export_prompts_path:
                 parsed_result = self._export_chunk_requests(
                     chunk_id=chunk_id,
@@ -145,7 +144,7 @@ class BatchSubmissionOrchestrator:
                 chunk=request_chunk,
                 parsed_result=parsed_result,
                 model_params_snapshot=model_params_snapshot,
-                flush_reason="finalize" if finalize else "full_chunk",
+                flush_reason=flush_reason,
             )
 
         return submission_results
@@ -177,27 +176,6 @@ class BatchSubmissionOrchestrator:
                 "request_count": len(requests),
             },
         )
-
-    def _split_pending_entries_by_chunks(
-        self,
-        chunks: List[RequestChunk],
-    ) -> List[tuple[List[_PendingRequest], RequestChunk]]:
-        grouped: List[tuple[List[_PendingRequest], RequestChunk]] = []
-        cursor = 0
-        for chunk in chunks:
-            size = len(chunk.requests)
-            grouped.append((self._pending[cursor : cursor + size], chunk))
-            cursor += size
-        return grouped
-
-    def _is_complete_chunk(self, chunk: RequestChunk) -> bool:
-        if chunk.has_oversized_request:
-            return True
-        if chunk.total_bytes >= self.config.max_chunk_bytes:
-            return True
-        if self.config.max_requests_per_chunk is not None:
-            return chunk.total_requests >= self.config.max_requests_per_chunk
-        return False
 
     def _next_chunk_id(self) -> str:
         self._chunk_counter += 1
