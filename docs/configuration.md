@@ -372,8 +372,7 @@ does not have, such as `{{ answer.question }}` on an answer without a
 `question`, fails that row instead of rendering an empty string. The failure is
 named `output_schema` (or the output whose prompt failed) and handled per
 `on_row_error`. With `keep_null`, only the keys that cannot be rendered are
-`null`. Configs with a `batch_api` output still render `output_schema`
-leniently, since those values only arrive with `mmirage merge`.
+`null`.
 
 ### `processing_params.remove_columns`
 

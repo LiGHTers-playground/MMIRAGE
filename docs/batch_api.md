@@ -181,6 +181,9 @@ mmirage run --config configs/batch_config.yaml --export-prompts /tmp/prompts.jso
 
 Every provider-ready request is written to the given path instead of being submitted, so no API key is needed. Each line is `{"batch_id": ..., "request": ...}`, where `request` is the untouched payload and can be submitted as-is.
 
+The shard is marked `dry_run`; no row state or shard output is saved, and there is nothing to resume. Previous outputs are left in place, but merge refuses the dry-run status.
+If a shard is waiting for provider batches, a dry run refuses to start rather than replace its saved state: use another `state_dir` for the dry run.
+
 The run id is added to the file name, `/tmp/prompts.a4f9c2.jsonl` above, so two runs never land in the same file. A path without `.jsonl` is treated as a directory and gets `exported_prompts.<run_id>.jsonl`.
 
 Receipts are still written, named `<metadata_output_path>.dry-run.<modality>.<run_id>.jsonl`, and `mmirage check` skips them.

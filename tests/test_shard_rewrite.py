@@ -183,6 +183,7 @@ def test_no_filter_path_is_unchanged():
         rewrite_batch,
         batched=True,
         batch_size=500,
+        with_indices=True,
         load_from_cache_file=False,
         fn_kwargs={"mapper": mapper, "renderer": renderer, "image_base_path": None},
         remove_columns=[],

@@ -42,6 +42,8 @@ class BaseVar(abc.ABC):
 
     name: str = ""
     available_at_map_time: ClassVar[bool] = True
+    # Reads every variable of the row, not only the ones its template names.
+    reads_all_variables: ClassVar[bool] = False
 
 
 @dataclass

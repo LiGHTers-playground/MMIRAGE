@@ -14,6 +14,8 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 from mmirage.cli_utils.slurm import slurm_job_gone, submit_slurm_job
 from mmirage.config.config import MMirageConfig
 from mmirage.shard_utils import (
+    AWAITING_BATCH,
+    DRY_RUN,
     ShardStatus,
     _mark_failure,
     format_duration,
@@ -36,6 +38,9 @@ class ShardSummary:
     max_retries_exceeded: int
     # Rows in error in the successful shards, kept or dropped per on_row_error.
     rows_errored: int = 0
+    # Shards that finished their round and wait for provider batches.
+    awaiting_batch: int = 0
+    dry_run: int = 0
 
 
 def max_allowed_attempts(max_retries: int) -> int:
@@ -121,6 +126,8 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
     max_retries = cfg.execution_params.max_retries
     failed_shards: List[int] = []
     success_count = 0
+    awaiting_count = 0
+    dry_run_count = 0
     rows_errored = 0
     running_count = 0
     exhausted_count = 0
@@ -149,6 +156,10 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
         if status == "success":
             success_count += 1
             rows_errored += (st.stats.rows_errored or 0) if st.stats else 0
+        elif status == AWAITING_BATCH:
+            awaiting_count += 1
+        elif status == DRY_RUN:
+            dry_run_count += 1
         elif status == "running":
             running_count += 1
         elif is_retry_budget_exceeded(attempt_count, max_retries):
@@ -169,6 +180,8 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
         failed=len(failed_shards),
         max_retries_exceeded=exhausted_count,
         rows_errored=rows_errored,
+        awaiting_batch=awaiting_count,
+        dry_run=dry_run_count,
     )
     return failed_shards, summary
 
@@ -194,13 +207,17 @@ def confirm_retry(count: int, confirm_mode: Literal["prompt", "yes"]) -> bool:
 
 
 def status_exit_code(failed_shards: List[int], summary: ShardSummary) -> int:
-    """Map shard status to an exit code."""
+    """Map shard status to an exit code.
+
+    A shard awaiting batches or finished as a dry run counts as done here.
+    """
     return (
         0
         if not failed_shards
         and summary.max_retries_exceeded == 0
         and summary.running == 0
-        and summary.successful == summary.total
+        and summary.successful + summary.awaiting_batch + summary.dry_run
+        == summary.total
         else 1
     )
 

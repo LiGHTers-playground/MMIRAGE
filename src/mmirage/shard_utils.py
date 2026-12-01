@@ -279,6 +279,11 @@ class GpuUtilizationPoller:
         return None
 
 
+# A shard that finished its round and waits for provider batches.
+AWAITING_BATCH = "awaiting_batch"
+DRY_RUN = "dry_run"
+
+
 @dataclass
 class ShardStatus:
     """Typed representation of the shard status.json payload."""
@@ -298,6 +303,9 @@ class ShardStatus:
     slurm_array_task_id: Optional[str] = None
     datasets: Optional[List[Dict[str, Any]]] = None
     stats: Optional[ShardStats] = None
+    # With status "awaiting_batch": {"next_output": index of the first output
+    # of the next round, "pending": names of the batch_api outputs it waits for}.
+    awaiting: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_dict(cls, payload: Dict[str, Any]) -> "ShardStatus":
@@ -343,6 +351,9 @@ class ShardStatus:
             slurm_array_task_id=data.get("slurm_array_task_id"),
             datasets=datasets,
             stats=stats,
+            awaiting=data.get("awaiting")
+            if isinstance(data.get("awaiting"), dict)
+            else None,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -362,6 +373,7 @@ class ShardStatus:
             "slurm_array_task_id": self.slurm_array_task_id,
             "datasets": self.datasets,
             "stats": self.stats.to_dict() if self.stats is not None else None,
+            "awaiting": self.awaiting,
         }
 
 
@@ -604,7 +616,12 @@ def _mark_running(
     return retry_count
 
 
-def _mark_success(state_dir: str, stats: Optional[ShardStats] = None):
+def _mark_success(
+    state_dir: str,
+    stats: Optional[ShardStats] = None,
+    awaiting: Optional[Dict[str, Any]] = None,
+    dry_run: bool = False,
+):
     """Mark shard as successful and record benchmark statistics.
 
     Args:
@@ -612,9 +629,15 @@ def _mark_success(state_dir: str, stats: Optional[ShardStats] = None):
         stats: Optional benchmark stats; ``runtime_seconds`` and
             ``throughput_rows_per_sec`` are computed from the stored timestamps
             when not already set.
+        awaiting: When given, the shard finished its round but waits for
+            provider batches: its status is "awaiting_batch", not "success".
+        dry_run: Record a dry run instead of a successful output.
     """
     prev = read_status(state_dir)
-    prev.status = "success"
+    prev.status = (
+        DRY_RUN if dry_run else "success" if awaiting is None else AWAITING_BATCH
+    )
+    prev.awaiting = awaiting
     now = datetime.now()
     prev.finished_at = now.isoformat()
     prev.error = None
@@ -650,7 +673,8 @@ def _mark_success(state_dir: str, stats: Optional[ShardStats] = None):
     prev.stats = stats
     _write_status(state_dir, prev)
     _clear_markers(state_dir)
-    _touch_marker(state_dir, ".SUCCESS")
+    if awaiting is None and not dry_run:
+        _touch_marker(state_dir, ".SUCCESS")
 
 
 def _mark_failure(state_dir: str, error_msg: str):

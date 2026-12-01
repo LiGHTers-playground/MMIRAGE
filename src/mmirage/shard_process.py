@@ -21,7 +21,9 @@ from mmirage.core.process.base import ProcessorContext
 from mmirage.core.process.mapper import MMIRAGEMapper
 from mmirage.core.process.variables import OutputVar
 from mmirage.core.writer.renderer import TemplateRenderer
+from mmirage.runtime import rounds
 from mmirage.shard_utils import (
+    AWAITING_BATCH,
     GpuUtilizationPoller,
     ShardStats,
     _cleanup_old_shard_data,
@@ -34,6 +36,7 @@ from mmirage.shard_utils import (
     _remove_columns,
     _save_dataset_atomic,
     _shard_dataset,
+    read_status,
     shard_state_dir,
 )
 
@@ -119,39 +122,44 @@ def _cast_image_columns(ds: DatasetLike, cols: List[str]) -> DatasetLike:
 
 def rewrite_batch(
     batch: Dict[str, List[Any]],
-    indices: Optional[List[int]] = None,
+    indices: List[int],
     *,
     mapper: MMIRAGEMapper,
     renderer: TemplateRenderer,
     image_base_path: Optional[str] = None,
     kept: Optional[List[int]] = None,
+    save_state: bool = False,
 ) -> Dict[str, List[Any]]:
     """Rewrite a batch of samples by applying transformations.
     Args:
         batch: Dictionary mapping column names to lists of values.
-        indices: Dataset positions of the rows; ``Dataset.map(with_indices=True)``
-            passes them as the second positional argument.
+        indices: Positions of the rows in their dataset split;
+            ``Dataset.map(with_indices=True)`` passes them as the second
+            positional argument.
         mapper: MMIRAGEMapper for processing transformations.
         renderer: TemplateRenderer for generating output.
         image_base_path: Optional base directory for resolving relative image paths.
-        kept: When given, the dataset index of every row that survived the
-            filter steps is appended to it, in the order the rows come back
-            from the mapper. Requires ``indices``.
+        kept: When given, the split position of every row that survived the
+            filter steps and row errors is appended to it, in output order.
+        save_state: Return each row's variables (``rounds.STATE_COLUMNS``)
+            instead of rendering ``output_schema``: the round ends waiting for
+            provider batches.
     Returns:
         Dictionary mapping output keys to lists of rendered values.
     """
     batch_environment, positions = mapper.rewrite_batch(batch, image_base_path)
-    rows, batch_environment, positions = mapper.render(
-        renderer, batch_environment, positions
-    )
+    if not save_state:
+        rows, batch_environment, positions = mapper.render(
+            renderer, batch_environment, positions
+        )
+    split_rows = [indices[position] for position in positions]
     if kept is not None:
-        if indices is None:
-            raise ValueError(
-                "`kept` needs the row indices; map with `with_indices=True`."
-            )
-        # The mapper reports positions within this batch; `indices` turns them
-        # into dataset positions.
-        kept.extend(indices[position] for position in positions)
+        kept.extend(split_rows)
+    if save_state:
+        return {
+            rounds.ENV_COLUMN: [rounds.encode(env) for env in batch_environment],
+            rounds.ROW_COLUMN: split_rows,
+        }
     # An empty list per output key, not {}: `Dataset.map` rejects {} as a
     # schema mismatch but accepts a valid 0-row batch.
     rendered: Dict[str, List[Any]] = {
@@ -174,6 +182,7 @@ def _map_split(
     desc: str,
     dataset_idx: int = 0,
     split: str = "",
+    save_state: bool = False,
 ) -> Dataset:
     """Map one dataset (or one split of a dataset dict) through ``rewrite_batch``.
 
@@ -190,18 +199,21 @@ def _map_split(
     columns they are selected back and joined column-wise onto the output.
     """
     mapper.begin_split(dataset_idx, split)
+    fn_kwargs = {
+        "mapper": mapper,
+        "renderer": renderer,
+        "image_base_path": image_base_path,
+        "save_state": save_state,
+    }
     if not mapper.may_drop_rows:
         return split_ds.map(
             rewrite_batch,
             batched=True,
             batch_size=batch_size,
+            with_indices=True,
             load_from_cache_file=False,
             desc=desc,
-            fn_kwargs={
-                "mapper": mapper,
-                "renderer": renderer,
-                "image_base_path": image_base_path,
-            },
+            fn_kwargs=fn_kwargs,
             remove_columns=_remove_columns(split_ds) if remove_columns else [],
         )
 
@@ -217,12 +229,7 @@ def _map_split(
         with_indices=True,
         load_from_cache_file=False,
         desc=desc,
-        fn_kwargs={
-            "mapper": mapper,
-            "renderer": renderer,
-            "image_base_path": image_base_path,
-            "kept": kept,
-        },
+        fn_kwargs={**fn_kwargs, "kept": kept},
         remove_columns=split_ds.column_names,
     )
     mapper.check_filter_errors(rows_seen_before, errors_before)
@@ -241,8 +248,9 @@ def _map_split(
     # keeps features such as ClassLabel and Image as-is but raises on a
     # duplicated column name, so output-schema columns are dropped from the
     # input side first (the map would have overwritten them anyway).
+    written = rounds.STATE_COLUMNS if save_state else renderer.output_schema
     kept_ds = split_ds.select(kept).remove_columns(
-        [c for c in split_ds.column_names if c in renderer.output_schema]
+        [c for c in split_ds.column_names if c in written]
     )
     return concatenate_datasets([kept_ds, ds_processed], axis=1)
 
@@ -331,6 +339,11 @@ def main():
     last_shard_id = num_shards - 1
 
     state_dir = shard_state_dir(shard_id, loading_params.get_state_root())
+    if args.export_prompts and read_status(state_dir).status == AWAITING_BATCH:
+        raise RuntimeError(
+            f"Shard {shard_id} waits for provider batches, whose saved state a "
+            "dry run would replace; use another state_dir for the dry run."
+        )
 
     gpu_poller: Optional[GpuUtilizationPoller] = None
 
@@ -372,7 +385,7 @@ def main():
             f"Starting shard {shard_id}/{last_shard_id} (attempt #{retry_count})"
         )
 
-        if retry_count > 1:
+        if retry_count > 1 and not args.export_prompts:
             for ds_config in datasets_config:
                 out_dir = _dataset_out_dir(shard_id, ds_config)
                 _cleanup_old_shard_data(out_dir)
@@ -394,10 +407,12 @@ def main():
             # no folder to replace it, so clear it here. The retry cleanup above
             # does not cover this: it only runs from the second attempt on, and
             # a rerun with a fresh or cleared state directory is attempt #1.
-            for ds_config in datasets_config:
-                _cleanup_old_shard_data(_dataset_out_dir(shard_id, ds_config))
+            if not args.export_prompts:
+                for ds_config in datasets_config:
+                    _cleanup_old_shard_data(_dataset_out_dir(shard_id, ds_config))
             logger.info(
-                f"Logical shard {shard_id} has no input rows; marking success "
+                f"Logical shard {shard_id} has no input rows; marking "
+                f"{'dry run' if args.export_prompts else 'success'} "
                 "without loading processors."
             )
             _mark_success(
@@ -409,24 +424,29 @@ def main():
                     rows_filtered=0,
                     rows_dropped_by_error=0,
                 ),
+                dry_run=bool(args.export_prompts),
             )
             return
 
+        # The first round: the outputs up to the first one that reads a
+        # batch_api result. If batch_api outputs are pending at its end, the
+        # rows are saved as state for `mmirage merge` instead of rendered.
+        outputs = processing_params.outputs
+        end = rounds.round_end(processing_params.inputs, outputs, 0)
+        pending = rounds.pending_outputs(outputs, 0, end)
+        if not pending and end < len(outputs):
+            raise RuntimeError(f"outputs[{end}] reads a variable nothing computes")
+        used = {output.processor for output in outputs[:end]}
         mapper = MMIRAGEMapper(
-            cfg.processors,
+            [processor for processor in cfg.processors if processor.name in used],
             processing_params.inputs,
-            processing_params.outputs,
+            outputs[:end],
             context=ProcessorContext(
                 shard_id=shard_id, export_prompts_path=args.export_prompts
             ),
             on_row_error=processing_params.on_row_error,
         )
-        # batch_api outputs are placeholders until `mmirage merge`, so
-        # templates reading their fields can only render leniently.
-        renderer = TemplateRenderer(
-            processing_params.output_schema,
-            strict=all(v.available_at_map_time for v in processing_params.outputs),
-        )
+        renderer = TemplateRenderer(processing_params.output_schema)
 
         try:
             # Start GPU polling after model loading so utilisation samples reflect
@@ -458,6 +478,7 @@ def main():
                                 desc=f"{desc} split {split}",
                                 dataset_idx=ds_idx,
                                 split=str(split),
+                                save_state=bool(pending),
                             )
                             for split, split_ds in ds_shard.items()
                         }
@@ -473,6 +494,7 @@ def main():
                         desc=desc,
                         dataset_idx=ds_idx,
                         split="",
+                        save_state=bool(pending),
                     )
                 # Drain stateful batch accumulators once every split of this dataset is mapped.
                 mapper.finalize_processors()
@@ -493,7 +515,9 @@ def main():
                     processing_params.output_schema,
                     renderer,
                 )
-                if image_cols and processing_params.cast_images:
+                if pending:
+                    pass  # state rows: the final round casts its images
+                elif image_cols and processing_params.cast_images:
                     ds_processed = _cast_image_columns(ds_processed, image_cols)
                     logger.info(
                         f"Cast image column(s) to HF Image feature: {image_cols}"
@@ -522,10 +546,22 @@ def main():
             for ds_idx, (ds_config, ds_to_write) in enumerate(
                 zip(datasets_config, ds_processed_all)
             ):
+                if args.export_prompts:
+                    continue
                 out_dir = _dataset_out_dir(shard_id, ds_config)
                 if ds_to_write is None:
+                    # Clear after checks so a fresh attempt that fails a check
+                    # does not delete an earlier run's output.
                     _cleanup_old_shard_data(out_dir)
+                    _cleanup_old_shard_data(
+                        rounds.state_dir(ds_config.output_dir, shard_id)
+                    )
                     continue
+                if pending:
+                    # The final shard comes with `mmirage merge`; an earlier
+                    # run's must not be mistaken for it.
+                    _cleanup_old_shard_data(out_dir)
+                    out_dir = rounds.state_dir(ds_config.output_dir, shard_id)
                 _save_dataset_atomic(ds_to_write, out_dir)
                 logger.info(f"✅ Saved dataset {ds_idx} shard in: {out_dir}")
 
@@ -562,9 +598,14 @@ def main():
             stats = ShardStats(
                 rows_processed=shard_rows,
                 rows_written=rows_written,
-                rows_written_by_dataset=[
-                    _count_rows(ds) if ds is not None else 0 for ds in ds_processed_all
-                ],
+                rows_written_by_dataset=(
+                    None
+                    if pending or args.export_prompts
+                    else [
+                        _count_rows(ds) if ds is not None else 0
+                        for ds in ds_processed_all
+                    ]
+                ),
                 rows_filtered=mapper.total_rows_filtered(),
                 rows_dropped_by_error=mapper.total_rows_dropped_by_error(),
                 rows_errored=mapper.rows_errored,
@@ -580,8 +621,24 @@ def main():
                 num_gpus=num_gpus,
                 model_load_seconds=model_load_seconds,
             )
-            _mark_success(state_dir, stats=stats)
-            logger.info(f"✅ Logical shard {shard_id} completed successfully")
+            if args.export_prompts:
+                stats.rows_written = 0
+                _mark_success(state_dir, stats=stats, dry_run=True)
+                logger.info("Shard %s completed a dry run; no output saved", shard_id)
+            elif pending:
+                stats.rows_written = None
+                _mark_success(
+                    state_dir,
+                    stats=stats,
+                    awaiting={"next_output": end, "pending": pending},
+                )
+                logger.info(
+                    f"✅ Logical shard {shard_id} submitted {pending}; "
+                    "run `mmirage merge` once the batches complete"
+                )
+            else:
+                _mark_success(state_dir, stats=stats)
+                logger.info(f"✅ Logical shard {shard_id} completed successfully")
 
         finally:
             mapper.shutdown()

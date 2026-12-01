@@ -11,15 +11,12 @@ from typing import FrozenSet
 from jinja2 import Environment, StrictUndefined, Template, meta
 
 ENV = Environment(undefined=StrictUndefined, autoescape=False)
-# Renders undefined values as "", for output_schema rendered on placeholders
-# (batch_api outputs before `mmirage merge`).
-LENIENT_ENV = Environment(autoescape=False)
 
 
 @lru_cache(maxsize=None)
-def compile(source: str, strict: bool = True) -> Template:  # noqa: A001
+def compile(source: str) -> Template:  # noqa: A001
     """The compiled template for ``source``, built once per string."""
-    return (ENV if strict else LENIENT_ENV).from_string(source)
+    return ENV.from_string(source)
 
 
 @lru_cache(maxsize=None)
