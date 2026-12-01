@@ -254,6 +254,7 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
         "rows_filtered": None,
         "rows_dropped_by_error": None,
         "rows_errored": None,
+        "rows_fallback": None,
     }
     errors_by_output: Dict[str, int] = {}
     sum_runtime: float = 0.0
@@ -289,6 +290,7 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
             ("rows_filtered", s.rows_filtered),
             ("rows_dropped_by_error", s.rows_dropped_by_error),
             ("rows_errored", s.rows_errored),
+            ("rows_fallback", s.rows_fallback),
         ):
             if value is not None:
                 total_row_counts[name] = (total_row_counts[name] or 0) + value
@@ -373,6 +375,7 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
         "total_rows_filtered": total_row_counts["rows_filtered"],
         "total_rows_dropped_by_error": total_row_counts["rows_dropped_by_error"],
         "total_rows_errored": total_row_counts["rows_errored"],
+        "total_rows_fallback": total_row_counts["rows_fallback"],
         "errors_by_output": errors_by_output or None,
         "wall_clock_runtime_seconds": wall_clock,
         "wall_clock_runtime_human": format_duration(wall_clock),

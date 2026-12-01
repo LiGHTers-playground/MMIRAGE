@@ -292,6 +292,7 @@ class MMIRAGEMapper:
             total.input_tokens += metrics.input_tokens
             total.output_tokens += metrics.output_tokens
             total.load_seconds += metrics.load_seconds
+            total.rows_fallback += metrics.rows_fallback
         return total
 
     def begin_split(self, dataset_idx: int, split: str) -> None:

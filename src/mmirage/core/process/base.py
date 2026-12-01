@@ -55,6 +55,8 @@ class ProcessorMetrics:
     input_tokens: int = 0
     output_tokens: int = 0
     load_seconds: float = 0.0
+    # Rows a processor filled with its fallback value instead of failing them.
+    rows_fallback: int = 0
 
 
 C = TypeVar("C", bound=OutputVar)

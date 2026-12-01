@@ -288,7 +288,7 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         filename_template: jinja2.Template,
         batch_offset: int,
     ) -> List[VariableEnvironment]:
-        """Generate samples one-by-one, tolerating per-sample failures."""
+        """Generate samples one by one; a failed sample becomes a row error."""
         updated: List[VariableEnvironment] = []
         params = self._build_params(output_var)
 
@@ -321,13 +321,15 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
                     value = self._save_image(image, filename)
                 updated.append(env.with_variable(output_var.name, value, is_image=True))
             except _RECOVERABLE_IMAGE_GEN_ERRORS as exc:
-                logger.error(
+                logger.debug(
                     "Image generation failed for output '%s' at sample %d: %s",
                     output_var.name,
                     sample_index,
                     exc,
                 )
-                updated.append(env.with_variable(output_var.name, None, is_image=True))
+                updated.append(
+                    env.with_error(output_var.name, str(exc), type(exc).__name__)
+                )
 
         return updated
 
@@ -443,8 +445,6 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
                 filename_template,
             )
 
-    @override
-    @override
     @override
     def metrics(self) -> ProcessorMetrics:
         """Seconds spent setting up the image backend."""

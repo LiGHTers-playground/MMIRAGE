@@ -48,6 +48,8 @@ class ShardStats:
     # rows_errored: rows whose input was missing or whose output failed,
     # counted per variable in errors_by_output; first_errors keeps a few.
     rows_errored: Optional[int] = None
+    # rows_fallback: rows a processor filled with its fallback_value instead.
+    rows_fallback: Optional[int] = None
     errors_by_output: Optional[Dict[str, int]] = None
     first_errors: Optional[List[str]] = None
     throughput_rows_per_sec: Optional[float] = None
@@ -98,6 +100,7 @@ class ShardStats:
             rows_filtered=_opt_int(data.get("rows_filtered")),
             rows_dropped_by_error=_opt_int(data.get("rows_dropped_by_error")),
             rows_errored=_opt_int(data.get("rows_errored")),
+            rows_fallback=_opt_int(data.get("rows_fallback")),
             errors_by_output=(
                 {str(k): int(v) for k, v in data["errors_by_output"].items()}
                 if isinstance(data.get("errors_by_output"), dict)
@@ -165,6 +168,7 @@ class ShardStats:
             "rows_filtered": self.rows_filtered,
             "rows_dropped_by_error": self.rows_dropped_by_error,
             "rows_errored": self.rows_errored,
+            "rows_fallback": self.rows_fallback,
             "errors_by_output": self.errors_by_output,
             "first_errors": self.first_errors,
             "throughput_rows_per_sec": self.throughput_rows_per_sec,

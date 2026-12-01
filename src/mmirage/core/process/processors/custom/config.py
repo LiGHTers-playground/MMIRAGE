@@ -16,8 +16,11 @@ class CustomProcessorConfig(BaseProcessorConfig):
     function_name: str = ""
     max_workers: int = 1
     timeout_ms: Optional[int] = None
-    max_timeouts: int = 1
-    max_errors: int = 1
+    # Circuit breakers for a broken script, cumulative over the shard; None
+    # disables them and leaves failed rows to processing_params.on_row_error.
+    max_timeouts: Optional[int] = None
+    max_errors: Optional[int] = None
+    # Replaces a failed row's value instead of failing the row; None: unset.
     fallback_value: Any = None
     start_method: Literal["spawn", "fork", "forkserver"] = "spawn"
 
@@ -34,10 +37,10 @@ class CustomProcessorConfig(BaseProcessorConfig):
             raise ValueError("max_workers must be >= 1")
         if self.timeout_ms is not None and self.timeout_ms < 1:
             raise ValueError("timeout_ms must be >= 1, or unset to disable the timeout")
-        if self.max_timeouts < 1:
-            raise ValueError("max_timeouts must be >= 1")
-        if self.max_errors < 1:
-            raise ValueError("max_errors must be >= 1")
+        if self.max_timeouts is not None and self.max_timeouts < 1:
+            raise ValueError("max_timeouts must be >= 1, or unset to disable it")
+        if self.max_errors is not None and self.max_errors < 1:
+            raise ValueError("max_errors must be >= 1, or unset to disable it")
 
 
 @dataclass

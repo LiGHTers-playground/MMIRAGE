@@ -564,6 +564,7 @@ def main():
                 rows_filtered=mapper.total_rows_filtered(),
                 rows_dropped_by_error=mapper.total_rows_dropped_by_error(),
                 rows_errored=mapper.rows_errored,
+                rows_fallback=metrics.rows_fallback,
                 errors_by_output=dict(mapper.errors_by_output),
                 first_errors=[str(error) for error in mapper.first_errors],
                 gpu_util_mean=gpu_info["mean"],
