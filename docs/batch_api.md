@@ -10,8 +10,8 @@ Use the `batch_api` processor instead of `llm`, and give its outputs `type: batc
 
 1. **Request serialization:** MMIRAGE serializes inference requests into JSONL chunks.
 2. **Batch submission:** Each chunk is uploaded and submitted as a provider batch job.
-3. **Execution completion:** The pipeline run exits immediately after submission, saving placeholder values (e.g. `__BATCH_SUBMITTED__:<output_name>-<modality>-<request_number>`) in the output dataset shards.
-4. **Asynchronous retrieval:** The user manually polls status and downloads/merges the completed results using separate Python utility modules once the provider completes the batch jobs.
+3. **Row state:** The run then saves every row's variables and exits; each shard waits in the `awaiting_batch` status.
+4. **Resume:** Once the provider completes the batches, `mmirage merge` injects the results into the saved rows, runs the remaining outputs, renders `output_schema` into normal shards and merges them.
 
 This mode is useful when:
 
@@ -129,10 +129,11 @@ mmirage run --config configs/batch_config.yaml
 ```
 
 During this run, MMIRAGE maps over your datasets, generates request payloads, writes them to serialized JSONL chunks, and submits them to the provider batch API.
-- The pipeline execution completes immediately after submission.
-- The output files in the dataset's `output_dir` shards will contain temporary placeholder variables of the format `__BATCH_SUBMITTED__:<output_name>-<modality>-s<shard_id>-<request_number>`. The part after the prefix is the `custom_id` used in the receipt and in the provider results; every shard numbers its requests from 1, so the shard id is what keeps ids unique across shards.
-- MMIRAGE generates **metadata receipt files** named `<metadata_output_path>.<modality>.<run_id>.jsonl` (e.g., `batch_metadata.text.abc123.jsonl`). These receipt files store the API batch IDs, the `shard_id` that wrote them, and, under `requests`, the identity of each API request's `custom_id`: its `dataset_idx` (position in `loading_params.datasets`), its `split` (empty for a dataset without splits), its `source_index` (row position within that split of the shard) and its `output_name`. Receipts carry `"receipt_version": 2`; older receipts, which only mapped `custom_id` to `source_index`, are still read, as dataset 0 with no split and the output name taken from the `custom_id`.
-- Steps listed after a `batch_api` output see only that placeholder until `mmirage merge` retrieves the results. A `filter` step placed after a `batch_api` output is therefore rejected when the config loads: its requests are submitted before the filter runs, and `mmirage merge` reads the receipts rather than the filtered shards, so rows the filter drops would come back in the merge. Put filters before the `batch_api` output; the rows they drop are never submitted.
+- The run computes the outputs in order up to the first one that reads a `batch_api` result. `batch_api` outputs that do not depend on each other are all submitted in this run.
+- Instead of rendering `output_schema`, each shard saves its rows under `<output_dir>/state/shard_<k>` (later rounds use a run-ID suffix): every row's variables, its position in its split, and the source columns unless `remove_columns` is set. The shard's status becomes `awaiting_batch`, which `mmirage run` and `mmirage check` count as done. The status records which datasets have saved state; resume fails if expected state is missing.
+- The state directory contains pickled row environments. Trust and protect it like the code: loading untrusted state can execute arbitrary code.
+- Resume removes old state only after advancing the status. Later rounds save to separate directories until the status is updated.
+- MMIRAGE generates **metadata receipt files** named `<metadata_output_path>.<modality>.<run_id>.jsonl` (e.g., `batch_metadata.text.3f9a1c27b08e4d65.jsonl`). These receipt files store the API batch IDs, the `shard_id` that wrote them, and, under `requests`, the identity of each API request's `custom_id` (`<output_name>-<modality>-s<shard_id>-<request_number>`): its `dataset_idx` (position in `loading_params.datasets`), its `split` (empty for a dataset without splits), its `source_index` (row position within that split of the shard) and its `output_name`. Receipts carry `"receipt_version": 2`; older receipts, which only mapped `custom_id` to `source_index`, are still read, as dataset 0 with no split and the output name taken from the `custom_id`.
 
 ### Step 2: Check Batch Job Status
 Because batch jobs run asynchronously on the provider's server and can take up to 24 hours to complete, monitor their status with `mmirage check`, which reports provider batch status instead of shard status when the config declares a `batch_api` processor:
@@ -146,30 +147,25 @@ By default the metadata receipt files are resolved from your configuration. You 
 ```bash
 mmirage check \
   --config configs/batch_config.yaml \
-  --metadata-path /path/to/batch_metadata.text.abc123.jsonl
+  --metadata-path /path/to/batch_metadata.text.3f9a1c27b08e4d65.jsonl
 ```
 
-### Step 3: Retrieve and Merge Results
-Once all batch jobs show a status of `completed`, retrieve the generated outputs, map them back to their original row positions, and merge them into a single, ordered JSONL file with `mmirage merge`:
+### Step 3: Resume and Merge
+Once all batch jobs show a status of `completed`, run `mmirage merge`:
 
 ```bash
-mmirage merge \
-  --config configs/batch_config.yaml \
-  --output-path /path/to/final_merged_output.jsonl
+mmirage merge --config configs/batch_config.yaml
 ```
 
-Just like step 2, the metadata receipts are located from the config unless given explicitly:
+For each shard awaiting batches, `merge` fetches results only from receipts for that shard's saved run ID, matches each one to its row by `(dataset_idx, split, shard_id, source_index, output_name)`, and stores it in the output variable: the text for `output_type: plain`, the parsed object for `output_type: JSON`. Older saved statuses without a run ID use only receipts without a run ID. A provider error, a missing result, invalid JSON, or a JSON object lacking a field of the output's `output_schema` is a row error, handled per [`on_row_error`](configuration.md#processing_paramson_row_error-and-max_row_error_rate). The remaining outputs then run (they may need the processors they use, a GPU for `llm`), `output_schema` is rendered, and the shard is written to `<output_dir>/shard_<k>` like any other; the standard merge follows.
 
-```bash
-mmirage merge \
-  --config configs/batch_config.yaml \
-  --metadata-path /path/to/batch_metadata.text.abc123.jsonl \
-  --output-path /path/to/final_merged_output.jsonl
-```
+If some requests have no result yet, `merge` refuses and says how many; `--allow-partial` counts them as row errors instead. If an output after the first round reads another `batch_api` result, `merge` submits that next round, saves the rows again and exits with an error asking you to merge again once those batches complete.
 
-The collector prints the run totals, and each merged row carries `input_tokens` and `output_tokens` when the provider reports usage. Token counts are unknown at submission time, so they never appear in the [benchmark report](benchmarking.md).
+As in step 2, the receipts are located from the config unless given with `--metadata-path`. `--export-jsonl PATH` (formerly `--output-path`) also writes every request's raw provider result to a JSONL file: its identity, `custom_id`, `generated_text` (or `error_message` and `status`) and token usage. The JSONL export considers all receipts, including earlier runs; the result from the receipt submitted last is used, unless it is an error and an earlier receipt has a successful answer for that request. Provider token usage is added to the shard's `input_tokens` and `output_tokens`.
 
-Each merged row carries the identity of its request: `dataset_idx`, `split`, `shard_id`, `source_index` and `output_name`. There is one merged row per request, so a source row with two `batch_api` outputs gives two merged rows, told apart by `output_name`. Rows are ordered by dataset, split, shard, `source_index` and output name; every shard counts its rows from 0 within each split. Each receipt records the `processor_name` that submitted it, and `mmirage status` and `mmirage merge` query each batch with that processor's provider settings, so several `batch_api` processors can share a provider. Receipts written before processors had names are matched by provider, which fails with an error naming the provider if more than one `batch_api` processor uses it. When a shard was retried, its requests appear in more than one receipt: the row from the receipt submitted last is kept, unless it is an error and an earlier receipt has a successful answer for that request.
+Each receipt records the `processor_name` that submitted it, and `mmirage check` and `mmirage merge` query each batch with that processor's provider settings, so several `batch_api` processors can share a provider. Receipts written before processors had names are matched by provider, which fails with an error naming the provider if more than one `batch_api` processor uses it.
+
+> **Migration:** `merge` used to write a JSONL file whose rows held `caption`, or `conversations` when the model answered `{"question", "answer"}` JSON. It now writes the shards your `output_schema` describes. To keep conversations, declare them in `output_schema`, as `configs/config_mock_openai_batch.yaml` does.
 
 ---
 
@@ -182,9 +178,9 @@ mmirage run --config configs/batch_config.yaml --export-prompts /tmp/prompts.jso
 Every provider-ready request is written to the given path instead of being submitted, so no API key is needed. Each line is `{"batch_id": ..., "request": ...}`, where `request` is the untouched payload and can be submitted as-is.
 
 The shard is marked `dry_run`; no row state or shard output is saved, and there is nothing to resume. Previous outputs are left in place, but merge refuses the dry-run status.
-If a shard is waiting for provider batches, a dry run refuses to start rather than replace its saved state: use another `state_dir` for the dry run.
+If a shard is waiting for provider batches, a dry run refuses to start rather than replace its saved state: run `mmirage merge` first, or use another `state_dir` for the dry run.
 
-The run id is added to the file name, `/tmp/prompts.a4f9c2.jsonl` above, so two runs never land in the same file. A path without `.jsonl` is treated as a directory and gets `exported_prompts.<run_id>.jsonl`.
+The run id is added to the file name, `/tmp/prompts.a4f9c2d81e07b35c.jsonl` above, so two runs never land in the same file. A path without `.jsonl` is treated as a directory and gets `exported_prompts.<run_id>.jsonl`.
 
 Receipts are still written, named `<metadata_output_path>.dry-run.<modality>.<run_id>.jsonl`, and `mmirage check` skips them.
 

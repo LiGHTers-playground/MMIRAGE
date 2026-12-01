@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 import traceback
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from datasets import Dataset, DatasetDict, concatenate_datasets
 
@@ -19,7 +19,7 @@ from mmirage.core.loader.base import DatasetLike
 from mmirage.core.loader.utils import load_datasets_from_configs
 from mmirage.core.process.base import ProcessorContext
 from mmirage.core.process.mapper import MMIRAGEMapper
-from mmirage.core.process.variables import OutputVar
+from mmirage.core.process.variables import OutputVar, VariableEnvironment
 from mmirage.core.writer.renderer import TemplateRenderer
 from mmirage.runtime import rounds
 from mmirage.shard_utils import (
@@ -129,6 +129,7 @@ def rewrite_batch(
     image_base_path: Optional[str] = None,
     kept: Optional[List[int]] = None,
     save_state: bool = False,
+    inject: Optional[Callable[[VariableEnvironment, int], VariableEnvironment]] = None,
 ) -> Dict[str, List[Any]]:
     """Rewrite a batch of samples by applying transformations.
     Args:
@@ -139,26 +140,42 @@ def rewrite_batch(
         mapper: MMIRAGEMapper for processing transformations.
         renderer: TemplateRenderer for generating output.
         image_base_path: Optional base directory for resolving relative image paths.
-        kept: When given, the split position of every row that survived the
-            filter steps and row errors is appended to it, in output order.
+        kept: When given, the index in the mapped dataset of every row that
+            survived the filter steps and row errors is appended to it, in
+            output order.
         save_state: Return each row's variables (``rounds.STATE_COLUMNS``)
             instead of rendering ``output_schema``: the round ends waiting for
             provider batches.
+        inject: For a batch of saved rows (``rounds.STATE_COLUMNS``): called
+            with each row's environment and split position, returns it with
+            the batch results filled in.
     Returns:
         Dictionary mapping output keys to lists of rendered values.
     """
-    batch_environment, positions = mapper.rewrite_batch(batch, image_base_path)
+    if rounds.ENV_COLUMN in batch:
+        assert inject is not None, "saved rows need their batch results"
+        state_rows = batch[rounds.ROW_COLUMN]
+        batch_environment, positions = mapper.rewrite_envs(
+            [
+                inject(rounds.decode(data), row)
+                for data, row in zip(batch[rounds.ENV_COLUMN], state_rows)
+            ],
+            state_rows,
+            count_errors=False,
+        )
+    else:
+        state_rows = indices
+        batch_environment, positions = mapper.rewrite_batch(batch, image_base_path)
     if not save_state:
         rows, batch_environment, positions = mapper.render(
             renderer, batch_environment, positions
         )
-    split_rows = [indices[position] for position in positions]
     if kept is not None:
-        kept.extend(split_rows)
+        kept.extend(indices[position] for position in positions)
     if save_state:
         return {
             rounds.ENV_COLUMN: [rounds.encode(env) for env in batch_environment],
-            rounds.ROW_COLUMN: split_rows,
+            rounds.ROW_COLUMN: [state_rows[position] for position in positions],
         }
     # An empty list per output key, not {}: `Dataset.map` rejects {} as a
     # schema mismatch but accepts a valid 0-row batch.
@@ -183,6 +200,7 @@ def _map_split(
     dataset_idx: int = 0,
     split: str = "",
     save_state: bool = False,
+    inject: Optional[Callable[[VariableEnvironment, int], VariableEnvironment]] = None,
 ) -> Dataset:
     """Map one dataset (or one split of a dataset dict) through ``rewrite_batch``.
 
@@ -204,8 +222,11 @@ def _map_split(
         "renderer": renderer,
         "image_base_path": image_base_path,
         "save_state": save_state,
+        "inject": inject,
     }
-    if not mapper.may_drop_rows:
+    # Saved rows must lose their state columns, which only the kept-rows path
+    # below removes.
+    if not mapper.may_drop_rows and rounds.ENV_COLUMN not in split_ds.column_names:
         return split_ds.map(
             rewrite_batch,
             batched=True,
@@ -248,7 +269,7 @@ def _map_split(
     # keeps features such as ClassLabel and Image as-is but raises on a
     # duplicated column name, so output-schema columns are dropped from the
     # input side first (the map would have overwritten them anyway).
-    written = rounds.STATE_COLUMNS if save_state else renderer.output_schema
+    written = {*rounds.STATE_COLUMNS, *([] if save_state else renderer.output_schema)}
     kept_ds = split_ds.select(kept).remove_columns(
         [c for c in split_ds.column_names if c in written]
     )
@@ -341,8 +362,8 @@ def main():
     state_dir = shard_state_dir(shard_id, loading_params.get_state_root())
     if args.export_prompts and read_status(state_dir).status == AWAITING_BATCH:
         raise RuntimeError(
-            f"Shard {shard_id} waits for provider batches, whose saved state a "
-            "dry run would replace; use another state_dir for the dry run."
+            f"Shard {shard_id} waits for provider batches; run `mmirage merge` "
+            "first, or use another state_dir for the dry run."
         )
 
     gpu_poller: Optional[GpuUtilizationPoller] = None
@@ -437,13 +458,14 @@ def main():
         if not pending and end < len(outputs):
             raise RuntimeError(f"outputs[{end}] reads a variable nothing computes")
         used = {output.processor for output in outputs[:end]}
+        context = ProcessorContext(
+            shard_id=shard_id, export_prompts_path=args.export_prompts
+        )
         mapper = MMIRAGEMapper(
             [processor for processor in cfg.processors if processor.name in used],
             processing_params.inputs,
             outputs[:end],
-            context=ProcessorContext(
-                shard_id=shard_id, export_prompts_path=args.export_prompts
-            ),
+            context=context,
             on_row_error=processing_params.on_row_error,
         )
         renderer = TemplateRenderer(processing_params.output_schema)
@@ -630,7 +652,14 @@ def main():
                 _mark_success(
                     state_dir,
                     stats=stats,
-                    awaiting={"next_output": end, "pending": pending},
+                    awaiting={
+                        "next_output": end,
+                        "pending": pending,
+                        "run_id": context.run_id,
+                        "datasets": [
+                            i for i, ds in enumerate(ds_processed_all) if ds is not None
+                        ],
+                    },
                 )
                 logger.info(
                     f"✅ Logical shard {shard_id} submitted {pending}; "

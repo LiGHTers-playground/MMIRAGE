@@ -178,7 +178,7 @@ def test_two_batch_processors_of_one_provider_are_collected_apart(
     )
     rows = collect_and_merge(records, configs, str(tmp_path / "merged.jsonl"))
 
-    assert {row["output_name"]: row["caption"] for row in rows} == {
+    assert {row["output_name"]: row["generated_text"] for row in rows} == {
         "cheap": "cheap",
         "strong": "strong",
     }

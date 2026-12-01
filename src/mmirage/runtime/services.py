@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from contextlib import ExitStack, contextmanager
-from typing import TYPE_CHECKING, Dict, Iterator, List, Protocol
+from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Protocol, Set
 
 if TYPE_CHECKING:
     from mmirage.config.config import MMirageConfig
@@ -38,14 +38,22 @@ def service_url_env_var(name: str) -> str:
     return f"MMIRAGE_SERVICE_{re.sub(r'[^A-Z0-9]', '_', name.upper())}_BASE_URL"
 
 
-def collect_services(cfg: "MMirageConfig") -> List[SharedService]:
-    """The services every processor of ``cfg`` needs, none started yet.
+def collect_services(
+    cfg: "MMirageConfig", processor_names: Optional[Set[str]] = None
+) -> List[SharedService]:
+    """The services the processors of ``cfg`` need, none started yet.
+
+    Args:
+        cfg: The config.
+        processor_names: Only these processors' services; all when None.
 
     Raises:
         ValueError: If two processor names map to the same env var.
     """
     services: List[SharedService] = []
     for processor in cfg.processors:
+        if processor_names is not None and processor.name not in processor_names:
+            continue
         declare = getattr(processor, "shared_services", None)
         if declare is not None:
             services.extend(declare())

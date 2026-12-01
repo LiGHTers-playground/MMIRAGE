@@ -75,7 +75,7 @@ class BatchApiOutputVar(OutputVar):
         undeclared_vars = template_vars - var_names
 
         if len(undeclared_vars) > 0:
-            logger.warning(
+            logger.debug(
                 f"Undeclared variables found for {self.name}: {undeclared_vars}"
             )
             return False

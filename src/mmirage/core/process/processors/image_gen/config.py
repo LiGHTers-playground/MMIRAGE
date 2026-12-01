@@ -209,9 +209,7 @@ class ImageGenOutputVar(OutputVar):
             undeclared |= template_vars - var_names - reserved
 
         if undeclared:
-            logger.warning(
-                f"⚠️ Undeclared variables found for {self.name}: {undeclared}"
-            )
+            logger.debug(f"Undeclared variables found for {self.name}: {undeclared}")
             return False
 
         try:

@@ -1,5 +1,6 @@
 """The launcher starts each shared service once and hands its env to every worker."""
 
+import os
 import subprocess
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from mmirage.cli_utils import slurm
 from mmirage.config.config import ExecutionParams
 from mmirage.config.loading import LoadingParams
 from mmirage.config.utils import load_mmirage_config
+from mmirage.core.process.processors.custom.config import CustomOutputVar
 from mmirage.runtime.services import (
     collect_services,
     running_services,
@@ -36,7 +38,9 @@ class FakeService:
 
 
 def _cfg(tmp_path, services, num_shards=2):
-    processors = [SimpleNamespace(shared_services=lambda s=s: [s]) for s in services]
+    processors = [
+        SimpleNamespace(name=s.name, shared_services=lambda s=s: [s]) for s in services
+    ]
     return SimpleNamespace(
         processors=processors,
         loading_params=LoadingParams(num_shards=num_shards, state_dir=str(tmp_path)),
@@ -159,6 +163,44 @@ def test_multiple_sglang_processors_need_disjoint_gpu_ids(tmp_path, ids, counts,
     else:
         with pytest.raises(ValueError):
             load_mmirage_config(str(path))
+
+
+def test_resume_starts_service_and_restores_environment(tmp_path, monkeypatch):
+    from mmirage.runtime import resume
+
+    service = FakeService("images")
+    unused = FakeService("before_batch")
+    cfg = _cfg(tmp_path, [service, unused], num_shards=1)
+    # The next round (outputs[1:]) uses "images"; "before_batch" ran before it.
+    cfg.processing_params = SimpleNamespace(
+        inputs=[],
+        outputs=[
+            SimpleNamespace(processor="before_batch"),
+            CustomOutputVar(name="image", processor="images"),
+        ],
+    )
+    monkeypatch.setattr(
+        resume,
+        "read_status",
+        lambda _: SimpleNamespace(status="awaiting_batch", awaiting={"next_output": 1}),
+    )
+    monkeypatch.setattr(resume, "resolve_metadata_paths", lambda *args: [])
+    monkeypatch.setattr(resume, "_read_metadata_records", lambda _: [])
+    monkeypatch.setattr(resume, "resolve_provider_configs", lambda *args: {})
+    monkeypatch.setattr(resume, "fetch_results", lambda *args: {})
+    key = service_url_env_var("images")
+    monkeypatch.setenv(key, "old")
+
+    def resume_shard(*args):
+        assert os.environ[key] == "http://images"
+        assert service.events == ["start"]
+        return True
+
+    monkeypatch.setattr(resume, "_resume_shard", resume_shard)
+    assert resume.resume_batches(cfg)
+    assert os.environ[key] == "old"
+    assert service.events == ["start", "stop"]
+    assert unused.events == []
 
 
 @pytest.mark.parametrize("single_node", [True, False])

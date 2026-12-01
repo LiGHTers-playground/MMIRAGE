@@ -43,6 +43,17 @@ logger = logging.getLogger(__name__)
 _Position = Tuple[int, str, int, int, str]
 
 
+def result_error(result: Dict[str, Any]) -> str:
+    """Return the provider error message, including message-less failures."""
+    message = str(result.get("error_message") or "").strip()
+    status = str(result.get("status") or "").strip().lower()
+    if message:
+        return message
+    if status in {"error", "errored", "failed", "expired", "canceled", "cancelled"}:
+        return f"provider returned status {status}"
+    return ""
+
+
 def _aggregate_batch_mappings(
     records: List[BatchMetadataRecord],
 ) -> Dict[Tuple[str, str], Dict[str, RequestIdentity]]:
@@ -84,23 +95,24 @@ def _latest_receipt_by_batch(
     return latest
 
 
-def collect_and_merge(
+def fetch_results(
     records: List[BatchMetadataRecord],
     provider_configs: Dict[str, BatchProviderConfig],
-    output_path: str,
-) -> List[Dict[str, Any]]:
-    """Fetch provider outputs and write one merged row per request identity.
-
-    Rows are ordered by dataset, split, shard, source row and output name.
+) -> Dict[_Position, Dict[str, Any]]:
+    """Fetch provider results and keep one per request identity.
 
     Args:
         records: Parsed receipt metadata containing provider batch references.
         provider_configs: Provider configuration keyed by ``config_key`` (the
             batch_api processor name, or the provider for old receipts).
-        output_path: Destination JSONL path for the merged output.
 
     Returns:
-        The ordered rows that were written to disk.
+        Per ``(dataset_idx, split, shard_id, source_index, output_name)``, the
+        provider's result row (``generated_text``, or ``error_message`` and
+        ``status``, and token usage when reported) with that identity and its
+        ``custom_id`` added. A retried shard resubmits its rows under new
+        batch ids: the receipt submitted last wins, except that an error never
+        replaces an earlier success.
 
     Raises:
         ValueError: If a receipt references a provider that cannot be resolved.
@@ -109,48 +121,30 @@ def collect_and_merge(
     pair_to_receipt = _latest_receipt_by_batch(records)
 
     adapters: Dict[str, Any] = {}
-    pair_to_results: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-
-    for pair in pair_to_mapping:
+    best: Dict[_Position, Tuple[Tuple[bool, str], Dict[str, Any]]] = {}
+    for pair, mapping in pair_to_mapping.items():
         key, provider_batch_id = pair
         if key not in provider_configs:
             raise ValueError(f"No provider config found for '{key}'.")
-
         if key not in adapters:
             adapters[key] = BatchAdapterRegistry.create(provider_configs[key])
-
-        pair_to_results[pair] = adapters[key].retrieve_results(
-            provider_batch_id=provider_batch_id,
-            config=provider_configs[key],
-        )
-
-    # One row per (dataset, split, shard, source row, output): a retried shard
-    # resubmits its rows under new batch ids, and the receipt submitted last is
-    # the one that counts, except that an error never replaces an earlier success.
-    rows_by_position: Dict[_Position, Tuple[Tuple[bool, str], Dict[str, Any]]] = {}
-    for pair, mapping in pair_to_mapping.items():
         receipt = pair_to_receipt[pair]
-        results = pair_to_results.get(pair, [])
+        results = adapters[key].retrieve_results(
+            provider_batch_id=provider_batch_id, config=provider_configs[key]
+        )
         for result_row in results:
             custom_id = str(result_row.get("custom_id", "")).strip()
             identity = mapping.get(custom_id)
             if not custom_id or identity is None:
                 continue
-            row_payload = _build_output_payload(result_row, custom_id=custom_id)
-            usage = {
-                key: result_row[key]
-                for key in ("input_tokens", "output_tokens")
-                if key in result_row
-            }
             row = {
                 "dataset_idx": identity.dataset_idx,
                 "split": identity.split,
                 "shard_id": receipt.shard_id,
                 "source_index": identity.source_index,
                 "output_name": identity.output_name,
+                **result_row,
                 "custom_id": custom_id,
-                **row_payload,
-                **usage,
             }
             position: _Position = (
                 identity.dataset_idx,
@@ -159,15 +153,30 @@ def collect_and_merge(
                 identity.source_index,
                 identity.output_name,
             )
-            rank = ("error_message" not in row, receipt.submitted_at_utc)
-            current = rows_by_position.get(position)
+            has_error = bool(result_error(result_row))
+            rank = (not has_error, receipt.submitted_at_utc)
+            current = best.get(position)
             if current is None or rank >= current[0]:
-                rows_by_position[position] = (rank, row)
+                best[position] = (rank, row)
+    return {position: row for position, (_, row) in best.items()}
 
-    # Every shard counts its rows from 0, so order by dataset, split and shard
-    # first; custom_id keeps the order deterministic for legacy receipts.
-    ordered_rows = sorted(
-        (row for _, row in rows_by_position.values()),
+
+def collect_and_merge(
+    records: List[BatchMetadataRecord],
+    provider_configs: Dict[str, BatchProviderConfig],
+    output_path: str,
+) -> List[Dict[str, Any]]:
+    """Write every request's provider result to a JSONL file, one row per request.
+
+    Rows carry the request identity, ``custom_id``, and the provider's raw
+    ``generated_text`` (or ``error_message`` and ``status``) and token usage.
+    They are ordered by dataset, split, shard, ``source_index`` and output name.
+
+    Returns:
+        The rows written.
+    """
+    rows = sorted(
+        fetch_results(records, provider_configs).values(),
         key=lambda row: (
             row["dataset_idx"],
             row["split"],
@@ -177,63 +186,11 @@ def collect_and_merge(
             row["custom_id"],
         ),
     )
-
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
-        for row in ordered_rows:
+        for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-    return ordered_rows
-
-
-def _build_output_payload(
-    result_row: Dict[str, Any], custom_id: str = ""
-) -> Dict[str, Any]:
-    """Convert provider content into the receiver's output schema.
-
-    The collector preserves raw text for opaque generations, but maps structured
-    question/answer JSON into a conversation format expected by downstream
-    consumers.
-    """
-    error_message = str(result_row.get("error_message", "")).strip()
-    if error_message:
-        return {
-            "status": str(result_row.get("status", "error") or "error"),
-            "error_message": error_message,
-        }
-
-    # Missing content is empty output, not a failure, so an incomplete provider
-    # response does not block the merge.
-    raw_content = str(result_row.get("generated_text", ""))
-    if not raw_content:
-        return {"caption": ""}
-
-    try:
-        parsed = json.loads(raw_content)
-    except json.JSONDecodeError:
-        stripped_content = raw_content.lstrip()
-        if stripped_content.startswith(("{", "[")):
-            logger.warning(
-                f"Failed to parse JSON for result row (custom_id={custom_id}). "
-                f"Treating as raw text. Content: {raw_content[:100]}"
-            )
-        return {"caption": raw_content}
-
-    if isinstance(parsed, dict) and ("question" in parsed or "answer" in parsed):
-        return {
-            "conversations": [
-                {
-                    "role": "user",
-                    "content": str(parsed.get("question", "")),
-                },
-                {
-                    "role": "assistant",
-                    "content": str(parsed.get("answer", "")),
-                },
-            ]
-        }
-
-    return {"caption": raw_content}
+    return rows
 
 
 def collect_batches(

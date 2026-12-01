@@ -32,6 +32,7 @@ from mmirage.core.process.batch.collector import collect_batches
 from mmirage.core.process.batch.status_checker import check_batches
 from mmirage.core.process.processors.batch_api.config import BATCH_API_PROCESSOR_TYPE
 from mmirage.merge_shards import MergeReport, merge_from_config, merge_input_dir
+from mmirage.runtime.resume import resume_batches
 from mmirage.runtime.services import collect_services, running_services
 
 logger = logging.getLogger(__name__)
@@ -402,14 +403,22 @@ def build_argparser() -> argparse.ArgumentParser:
         ),
     )
     merge_parser.add_argument(
+        "--export-jsonl",
         "--output-path",
+        dest="export_jsonl",
         default=None,
-        help="batch_api configs only: JSONL file path for the merged batch results (required)",
+        help=(
+            "batch_api configs only: also write every request's raw provider "
+            "result to this JSONL file"
+        ),
     )
     merge_parser.add_argument(
         "--allow-partial",
         action="store_true",
-        help="Merge the shards that succeeded even if others are missing or failed",
+        help=(
+            "Merge the shards that succeeded even if others are missing or failed; "
+            "for batch_api configs, count requests without a result as row errors"
+        ),
     )
     add_metadata_path_argument(merge_parser)
 
@@ -534,7 +543,12 @@ def handle_run(args: argparse.Namespace, cfg: MMirageConfig, config_path: str) -
     if exit_code != 0:
         return exit_code
 
-    if cfg.execution_params.merge:
+    if cfg.execution_params.merge and uses_batch_api(cfg):
+        logger.info(
+            "Batch requests submitted; run `mmirage merge` once the provider "
+            "batches complete (`mmirage check` shows their status)."
+        )
+    elif cfg.execution_params.merge:
         logger.info("Execution_params.merge is true; merging shard outputs")
         try:
             reports = merge_from_config(cfg)
@@ -677,8 +691,9 @@ def handle_merge(
 ) -> int:
     """Merge shard outputs defined in config.loading_params.datasets.
 
-    For batch_api configs, the shards only hold submission placeholders, so the
-    completed provider results are retrieved and merged into --output-path.
+    For batch_api configs, the shards awaiting provider batches are resumed
+    first: their results are injected, the remaining outputs run and the
+    shards are written; then the shards are merged as for any config.
 
     Args:
         args: Parsed CLI namespace.
@@ -689,10 +704,19 @@ def handle_merge(
         Exit code for merge outcome.
     """
     if uses_batch_api(cfg):
-        if not args.output_path:
-            logger.error("--output-path is required to merge batch_api results")
+        try:
+            if args.export_jsonl:
+                collect_batches(cfg, args.export_jsonl, args.metadata_path)
+            done = resume_batches(cfg, args.metadata_path, args.allow_partial)
+        except (RuntimeError, ValueError) as exc:
+            logger.error("%s", exc)
             return 1
-        return collect_batches(cfg, args.output_path, args.metadata_path)
+        if not done:
+            logger.error(
+                "Some shards submitted a further round of batch requests; run "
+                "`mmirage merge` again once those batches complete."
+            )
+            return 1
 
     try:
         reports = merge_from_config(

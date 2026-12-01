@@ -137,8 +137,8 @@ src/mmirage/
 The `BatchApiProcessor` delegates request submission to the batch orchestrator:
 1. Requests are serialized to JSONL chunks respecting `max_chunk_bytes` / `max_requests_per_chunk`.
 2. Each chunk is uploaded/submitted and a metadata receipt is written.
-3. The mapper writes `__BATCH_SUBMITTED__:<custom_id>` placeholders into the output shards.
-4. Results are later checked/collected via `mmirage.core.process.batch.status_checker` and `mmirage.core.process.batch.collector`.
+3. The round ends at the first output reading a pending result (`mmirage.runtime.rounds`); the shard saves each row's variables and waits in `awaiting_batch`.
+4. `mmirage merge` runs `mmirage.runtime.resume`: it fetches the results through the collector, injects them, runs the next round and writes the shards.
 
 ---
 

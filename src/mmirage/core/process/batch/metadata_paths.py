@@ -11,6 +11,10 @@ if TYPE_CHECKING:
 _METADATA_SUFFIXES = ("text", "multimodal")
 
 
+class NoMetadataReceiptsError(ValueError):
+    """No receipts matched the configured paths."""
+
+
 def _base_path_to_patterns(base_path: str) -> List[str]:
     trimmed = base_path[:-6] if base_path.endswith(".jsonl") else base_path
     return [f"{trimmed}.{suffix}.*.jsonl" for suffix in _METADATA_SUFFIXES]
@@ -37,7 +41,7 @@ def resolve_metadata_paths_from_config(
     resolved = list(dict.fromkeys(resolved))
     if not resolved:
         pattern_list = ", ".join(patterns) if patterns else "<none>"
-        raise ValueError(
+        raise NoMetadataReceiptsError(
             "No metadata receipts matched config metadata_output_path patterns. "
             f"Tried: {pattern_list}. Expected suffixed files like "
             "'<base>.text.<run>.jsonl' or '<base>.multimodal.<run>.jsonl'."

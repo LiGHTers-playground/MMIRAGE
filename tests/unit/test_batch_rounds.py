@@ -2,6 +2,7 @@
 
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -12,8 +13,9 @@ from mmirage.core.process.processors.batch_api.config import BatchApiOutputVar
 from mmirage.core.process.processors.custom.config import CustomOutputVar
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.processors.llm.config import LLMOutputVar
-from mmirage.core.process.variables import InputVar
+from mmirage.core.process.variables import InputVar, VariableEnvironment
 from mmirage.runtime import rounds
+from mmirage.runtime.resume import parse_result
 from mmirage.shard_utils import read_status, shard_state_dir
 
 TEXT = InputVar(name="text", key="text")
@@ -25,6 +27,15 @@ def _batch(name, prompt="{{ text }}"):
 
 def _llm(name, prompt):
     return LLMOutputVar(name=name, type="llm", prompt=prompt)
+
+
+@pytest.mark.parametrize(
+    "status", ["error", "errored", "failed", "expired", "canceled", "cancelled"]
+)
+def test_provider_error_status_without_message_is_a_row_error(status):
+    env = parse_result(VariableEnvironment({}), _batch("a"), {"status": status})
+    assert env.has_error()
+    assert status in str(env.error)
 
 
 @pytest.mark.parametrize(
@@ -109,7 +120,16 @@ def test_run_saves_each_row_and_waits_for_the_batch(
 
     status = read_status(shard_state_dir(0, str(tmp_path / "state")))
     assert status.status == "awaiting_batch"
-    assert status.awaiting == {"next_output": 1, "pending": ["answer"]}
+    assert status.awaiting["next_output"] == 1
+    assert status.awaiting["pending"] == ["answer"]
+    assert status.awaiting["run_id"]
+    assert status.awaiting["datasets"] == [0]
+    receipts = [
+        json.loads(line)
+        for path in tmp_path.glob("meta.*.jsonl")
+        for line in path.read_text().splitlines()
+    ]
+    assert all(r["run_id"] == status.awaiting["run_id"] for r in receipts)
     assert not (tmp_path / "out" / "shard_0").exists()
     state = load_from_disk(rounds.state_dir(str(tmp_path / "out"), 0))
     assert state.column_names == ["text", "extra", *rounds.STATE_COLUMNS]
@@ -169,3 +189,400 @@ def test_a_dry_run_refuses_a_shard_waiting_for_batches(
 
     assert status_path.read_bytes() == before
     assert (tmp_path / "out" / "state" / "shard_0").exists()
+
+
+class FakeProvider:
+    """Answers each request of the receipts in ``tmp_path`` with ``answer(row, output)``."""
+
+    def __init__(self, tmp_path, answer):
+        self.tmp_path = tmp_path
+        self.answer = answer
+
+    def __call__(self, config):  # stands in for BatchAdapterRegistry.create
+        return self
+
+    def retrieve_results(self, provider_batch_id, config):
+        results = []
+        for path in self.tmp_path.glob("meta.*.jsonl"):
+            for line in path.read_text().splitlines():
+                receipt = json.loads(line)
+                if receipt["provider_batch_id"] != provider_batch_id:
+                    continue
+                for custom_id, identity in receipt["requests"].items():
+                    text = self.answer(
+                        identity["source_index"], identity["output_name"]
+                    )
+                    if text is None:
+                        results.append(
+                            {"custom_id": custom_id, "error_message": "refused"}
+                        )
+                    elif text is not ...:
+                        results.append({"custom_id": custom_id, "generated_text": text})
+        return results
+
+
+def merge(tmp_path, monkeypatch, config_path, answer, **kwargs):
+    from mmirage.config.utils import load_mmirage_config
+    from mmirage.runtime.resume import resume_batches
+
+    monkeypatch.setattr(
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry.create",
+        FakeProvider(tmp_path, answer),
+    )
+    return resume_batches(load_mmirage_config(config_path), **kwargs)
+
+
+SCHEMA = {"q": "{{ text }}", "a": "{{ answer }}"}
+
+
+def test_named_batch_processors_resume_with_their_own_config(
+    tmp_path, monkeypatch, unit_provider
+):
+    from mmirage.config.utils import load_mmirage_config
+    from mmirage.runtime.resume import resume_batches
+
+    outputs = [
+        {
+            "name": "a",
+            "type": "batch_api",
+            "processor": "first",
+            "prompt": "{{ text }}",
+        },
+        {
+            "name": "b",
+            "type": "batch_api",
+            "processor": "second",
+            "prompt": "{{ text }}",
+        },
+    ]
+    config = write_config(tmp_path, outputs, {"a": "{{ a }}", "b": "{{ b }}"}, ["x"])
+    raw = yaml.safe_load(open(config))
+    raw["processors"] = [
+        {
+            "type": "batch_api",
+            "name": name,
+            "provider": "unit",
+            "unit_setting": setting,
+            "metadata_output_path": str(tmp_path / "meta.jsonl"),
+        }
+        for name, setting in [("first", "one"), ("second", "two")]
+    ]
+    open(config, "w").write(yaml.safe_dump(raw))
+    run_shard(monkeypatch, config)
+
+    class ConfigProvider(FakeProvider):
+        def retrieve_results(self, provider_batch_id, config):
+            self.answer = lambda row, output: config.unit_setting
+            return super().retrieve_results(provider_batch_id, config)
+
+    monkeypatch.setattr(
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry",
+        SimpleNamespace(create=ConfigProvider(tmp_path, None)),
+    )
+    assert resume_batches(load_mmirage_config(config))
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out["a"] == ["one"]
+    assert out["b"] == ["two"]
+
+
+def test_merge_injects_the_results_and_renders_the_shard(
+    tmp_path, monkeypatch, unit_provider
+):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a", "b", "c"])
+    run_shard(monkeypatch, config)
+
+    assert merge(tmp_path, monkeypatch, config, lambda row, out: f"ans{row}")
+
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out.to_dict() == {
+        "text": ["a", "b", "c"],
+        "extra": [0, 1, 2],
+        "q": ["a", "b", "c"],
+        "a": ["ans0", "ans1", "ans2"],
+    }
+    status = read_status(shard_state_dir(0, str(tmp_path / "state")))
+    assert status.status == "success"
+    assert status.stats.rows_written == 3
+    assert status.stats.rows_written_by_dataset == [3]
+    assert not (tmp_path / "out" / "state" / "shard_0").exists()
+
+
+def test_resume_crash_before_status_keeps_state_and_allows_retry(
+    tmp_path, monkeypatch, unit_provider
+):
+    from mmirage.runtime import resume
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    run_shard(monkeypatch, config)
+    state = tmp_path / "out" / "state" / "shard_0"
+    with monkeypatch.context() as patch:
+
+        def crash(*args, **kwargs):
+            raise RuntimeError("crash before status")
+
+        patch.setattr(resume, "_mark_success", crash)
+        with pytest.raises(RuntimeError, match="crash before status"):
+            merge(tmp_path, patch, config, lambda row, output: "answer")
+    assert state.exists()
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == ["answer"]
+    assert (
+        read_status(shard_state_dir(0, str(tmp_path / "state"))).status
+        == "awaiting_batch"
+    )
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    assert not state.exists()
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == ["answer"]
+
+
+def test_resume_refuses_missing_expected_state(tmp_path, monkeypatch, unit_provider):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    run_shard(monkeypatch, config)
+    state = tmp_path / "out" / "state" / "shard_0"
+    state.rename(state.with_name("saved_elsewhere"))
+    with pytest.raises(
+        RuntimeError, match="dataset 0: expected state directory is missing"
+    ):
+        merge(
+            tmp_path,
+            monkeypatch,
+            config,
+            lambda row, output: "answer",
+            allow_partial=True,
+        )
+    assert (
+        read_status(shard_state_dir(0, str(tmp_path / "state"))).status
+        == "awaiting_batch"
+    )
+
+
+def test_a_provider_error_is_a_row_error(tmp_path, monkeypatch, unit_provider):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a", "b", "c"] * 40)
+    run_shard(monkeypatch, config)
+
+    merge(tmp_path, monkeypatch, config, lambda row, out: None if row == 1 else "ok")
+
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert len(out) == 119
+    status = read_status(shard_state_dir(0, str(tmp_path / "state")))
+    assert status.stats.rows_errored == 1
+    assert status.stats.errors_by_output == {"answer": 1}
+
+
+def test_resume_all_rows_failed_before_submission_without_receipts(
+    tmp_path, monkeypatch, unit_provider
+):
+    config = write_config(tmp_path, ANSWER, SCHEMA, [None])
+    raw = yaml.safe_load(open(config))
+    raw["processing_params"]["on_row_error"] = "keep_null"
+    raw["processing_params"]["max_row_error_rate"] = 1.0
+    open(config, "w").write(yaml.safe_dump(raw))
+    run_shard(monkeypatch, config)
+    assert not list(tmp_path.glob("meta.*.jsonl"))
+    assert merge(tmp_path, monkeypatch, config, lambda row, out: "unexpected")
+    output = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert output["q"] == [None]
+    assert output["a"] == [None]
+    assert read_status(shard_state_dir(0, str(tmp_path / "state"))).status == "success"
+
+
+def test_resume_no_receipts_still_checks_missing_results(
+    tmp_path, monkeypatch, unit_provider
+):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    raw = yaml.safe_load(open(config))
+    raw["processing_params"]["on_row_error"] = "keep_null"
+    raw["processing_params"]["max_row_error_rate"] = 1.0
+    open(config, "w").write(yaml.safe_dump(raw))
+    run_shard(monkeypatch, config)
+    for path in tmp_path.glob("meta.*.jsonl"):
+        path.rename(path.with_suffix(".saved"))
+    with pytest.raises(FileNotFoundError):
+        merge(
+            tmp_path,
+            monkeypatch,
+            config,
+            lambda row, out: "unexpected",
+            metadata_paths=[str(tmp_path / "missing.jsonl")],
+        )
+    with pytest.raises(RuntimeError, match="1 batch request"):
+        merge(tmp_path, monkeypatch, config, lambda row, out: "unexpected")
+    assert merge(
+        tmp_path, monkeypatch, config, lambda row, out: "unexpected", allow_partial=True
+    )
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == [None]
+
+
+def test_rerun_uses_only_its_own_receipts(tmp_path, monkeypatch, unit_provider):
+    from mmirage.config.utils import load_mmirage_config
+    from mmirage.runtime.resume import resume_batches
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["old"])
+    raw = yaml.safe_load(open(config))
+    raw["processing_params"]["on_row_error"] = "keep_null"
+    raw["processing_params"]["max_row_error_rate"] = 1.0
+    open(config, "w").write(yaml.safe_dump(raw))
+    run_shard(monkeypatch, config)
+    state_dir = shard_state_dir(0, str(tmp_path / "state"))
+    old_run = read_status(state_dir).awaiting["run_id"]
+    (tmp_path / "data.jsonl").write_text('{"text":"new","extra":0}\n')
+    run_shard(monkeypatch, config)
+    new_run = read_status(state_dir).awaiting["run_id"]
+    assert old_run != new_run
+
+    calls = []
+
+    class Provider(FakeProvider):
+        def retrieve_results(self, provider_batch_id, config):
+            calls.append(provider_batch_id)
+            return super().retrieve_results(provider_batch_id, config)
+
+    provider = Provider(tmp_path, lambda row, output: None)
+    monkeypatch.setattr(
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry",
+        SimpleNamespace(create=provider),
+    )
+    assert resume_batches(load_mmirage_config(config))
+    records = [
+        json.loads(line)
+        for path in tmp_path.glob("meta.*.jsonl")
+        for line in path.read_text().splitlines()
+    ]
+    assert {r["run_id"] for r in records} == {old_run, new_run}
+    assert set(calls) == {
+        r["provider_batch_id"] for r in records if r["run_id"] == new_run
+    }
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out["q"] == ["new"]
+    assert out["a"] == [None]
+
+
+def test_resume_accepts_legacy_status_and_receipts(
+    tmp_path, monkeypatch, unit_provider
+):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["old"])
+    run_shard(monkeypatch, config)
+    status_path = tmp_path / "state" / "shard_0" / "status.json"
+    status = json.loads(status_path.read_text())
+    status["awaiting"].pop("run_id")
+    status_path.write_text(json.dumps(status))
+    for path in tmp_path.glob("meta.*.jsonl"):
+        receipts = [json.loads(line) for line in path.read_text().splitlines()]
+        for receipt in receipts:
+            receipt.pop("run_id")
+        path.write_text("".join(json.dumps(receipt) + "\n" for receipt in receipts))
+    assert merge(tmp_path, monkeypatch, config, lambda row, out: "legacy")
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out["a"] == ["legacy"]
+
+
+def test_merge_waits_for_results_unless_partial(tmp_path, monkeypatch, unit_provider):
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"] * 200)
+    run_shard(monkeypatch, config)
+    missing_one = lambda row, out: ... if row == 5 else "ok"  # noqa: E731
+
+    with pytest.raises(RuntimeError, match="1 batch request"):
+        merge(tmp_path, monkeypatch, config, missing_one)
+
+    assert merge(tmp_path, monkeypatch, config, missing_one, allow_partial=True)
+    assert len(load_from_disk(str(tmp_path / "out" / "shard_0"))) == 199
+
+
+def test_json_results_are_parsed_and_reach_output_schema(
+    tmp_path, monkeypatch, unit_provider
+):
+    outputs = [
+        {
+            "name": "qa",
+            "type": "batch_api",
+            "prompt": "{{ text }}",
+            "output_type": "JSON",
+            "output_schema": ["question", "answer"],
+        }
+    ]
+    schema = {
+        "conversations": [
+            {"role": "user", "content": "{{ qa.question }}"},
+            {"role": "assistant", "content": "{{ qa.answer }}"},
+        ]
+    }
+    config = write_config(tmp_path, outputs, schema, ["x"], remove_columns=True)
+    run_shard(monkeypatch, config)
+
+    merge(
+        tmp_path,
+        monkeypatch,
+        config,
+        lambda row, out: json.dumps({"question": "Q", "answer": "A"}),
+        allow_partial=False,
+    )
+
+    out = load_from_disk(str(tmp_path / "out" / "shard_0"))
+    assert out["conversations"] == [
+        [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"}]
+    ]
+
+
+def test_two_datasets_by_two_shards_through_mmirage_merge(
+    tmp_path, monkeypatch, unit_provider
+):
+    from types import SimpleNamespace
+
+    from mmirage import cli
+    from mmirage.config.utils import load_mmirage_config
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a", "b", "c", "d"])
+    raw = yaml.safe_load(open(config))
+    second = tmp_path / "second.jsonl"
+    second.write_text("".join(json.dumps({"text": t}) + "\n" for t in ["x", "y"]))
+    raw["loading_params"]["num_shards"] = 2
+    raw["loading_params"]["datasets"].append(
+        {"type": "JSONL", "path": str(second), "output_dir": str(tmp_path / "out2")}
+    )
+    raw["processing_params"]["remove_columns"] = True
+    open(config, "w").write(yaml.safe_dump(raw))
+    for shard in ("0", "1"):
+        monkeypatch.setattr(
+            sys, "argv", ["shard_process", "--config", config, "--shard-id", shard]
+        )
+        shard_process.main()
+
+    # Each answer names its source row: a row landing elsewhere shows up.
+    monkeypatch.setattr(
+        "mmirage.core.process.batch.collector.BatchAdapterRegistry.create",
+        FakeProvider(tmp_path, lambda row, out: f"row{row}"),
+    )
+    args = SimpleNamespace(
+        export_jsonl=None, metadata_path=None, allow_partial=False, output_dir=None
+    )
+    assert cli.handle_merge(args, load_mmirage_config(config), config) == 0
+
+    first = load_from_disk(str(tmp_path / "out" / "merged"))
+    second_out = load_from_disk(str(tmp_path / "out2" / "merged"))
+    rows = {(r["q"], r["a"]) for r in first} | {(r["q"], r["a"]) for r in second_out}
+    # Shards split contiguously, and each shard counts its rows from 0.
+    assert rows == {
+        ("a", "row0"), ("b", "row1"), ("c", "row0"), ("d", "row1"),
+        ("x", "row0"), ("y", "row0"),
+    }  # fmt: skip
+
+
+def test_run_with_merge_true_leaves_batch_shards_for_mmirage_merge(
+    tmp_path, monkeypatch, unit_provider
+):
+    from types import SimpleNamespace
+
+    from mmirage import cli
+    from mmirage.config.utils import load_mmirage_config
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    cfg = load_mmirage_config(config)
+    cfg.execution_params.merge = True
+    monkeypatch.setattr(
+        cli, "run_local", lambda *a, **k: run_shard(monkeypatch, config) or 0
+    )
+    args = SimpleNamespace(
+        shard_id=None, force_retry=False, stats=False, export_prompts=None
+    )
+
+    assert cli.handle_run(args, cfg, config) == 0
+    assert not (tmp_path / "out" / "merged").exists()

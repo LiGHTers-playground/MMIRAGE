@@ -102,8 +102,16 @@ def test_collect_and_merge_reconstructs_rows_deterministically(
 
     assert [r["source_index"] for r in rows] == [0, 1, 2]
     assert [r["custom_id"] for r in rows] == ["c2", "c3", "c1"]
-    assert [r["conversations"][0]["content"] for r in rows] == ["q0", "q1", "q2"]
-    assert [r["conversations"][1]["content"] for r in rows] == ["a0", "a1", "a2"]
+    assert [json.loads(r["generated_text"])["question"] for r in rows] == [
+        "q0",
+        "q1",
+        "q2",
+    ]
+    assert [json.loads(r["generated_text"])["answer"] for r in rows] == [
+        "a0",
+        "a1",
+        "a2",
+    ]
     assert fake_adapter.calls == [("batch_1", "openai"), ("batch_2", "openai")]
 
     written = [
@@ -111,7 +119,11 @@ def test_collect_and_merge_reconstructs_rows_deterministically(
         for line in output_path.read_text(encoding="utf-8").splitlines()
     ]
     assert [r["source_index"] for r in written] == [0, 1, 2]
-    assert [r["conversations"][0]["content"] for r in written] == ["q0", "q1", "q2"]
+    assert [json.loads(r["generated_text"])["question"] for r in written] == [
+        "q0",
+        "q1",
+        "q2",
+    ]
 
 
 def test_collect_and_merge_carries_provider_usage(tmp_path, monkeypatch):
@@ -194,9 +206,7 @@ def test_collect_and_merge_raises_for_missing_provider_config(tmp_path):
         assert "No provider config" in str(e)
 
 
-def test_collect_and_merge_outputs_caption_for_plain_text_content(
-    tmp_path, monkeypatch
-):
+def test_collect_and_merge_keeps_plain_text_content(tmp_path, monkeypatch):
     from mmirage.core.process.batch.collector import (
         _read_metadata_records,
         collect_and_merge,
@@ -246,7 +256,7 @@ def test_collect_and_merge_outputs_caption_for_plain_text_content(
             "source_index": 0,
             "output_name": "",
             "custom_id": "img_1",
-            "caption": "A black cat sitting on a sofa.",
+            "generated_text": "A black cat sitting on a sofa.",
         }
     ]
 
@@ -314,7 +324,7 @@ def test_collect_and_merge_keeps_newest_receipt_for_retried_rows(tmp_path, monke
             "source_index": 0,
             "output_name": "answer",
             "custom_id": "answer-text-s0-1",
-            "caption": "retry",
+            "generated_text": "retry",
         }
     ]
 
@@ -394,7 +404,7 @@ def test_collect_and_merge_orders_rows_by_shard_then_source_index(
         (1, 0),
         (1, 1),
     ]
-    assert [row["caption"] for row in rows] == ["s0-1", "s0-2", "s1-1", "s1-2"]
+    assert [row["generated_text"] for row in rows] == ["s0-1", "s0-2", "s1-1", "s1-2"]
 
 
 def test_collect_and_merge_uses_openai_adapter_generated_text(tmp_path, monkeypatch):
@@ -457,20 +467,9 @@ def test_collect_and_merge_uses_openai_adapter_generated_text(tmp_path, monkeypa
         output_path=str(output_path),
     )
 
-    assert rows == [
-        {
-            "dataset_idx": 0,
-            "split": "",
-            "shard_id": 0,
-            "source_index": 0,
-            "output_name": "",
-            "custom_id": "o1",
-            "conversations": [
-                {"role": "user", "content": "Q"},
-                {"role": "assistant", "content": "A"},
-            ],
-        }
-    ]
+    ((row),) = rows
+    assert row["custom_id"] == "o1"
+    assert json.loads(row["generated_text"]) == {"question": "Q", "answer": "A"}
 
     written = [
         json.loads(line)
@@ -756,7 +755,7 @@ def test_collect_and_merge_routes_multiple_providers(
     )
 
     assert [row["custom_id"] for row in rows] == ["u1", "o1"]
-    assert [row["caption"] for row in rows] == ["unit", "openai"]
+    assert [row["generated_text"] for row in rows] == ["unit", "openai"]
     assert ("batch_openai", "openai") in adapters["openai"].calls
     assert ("batch_unit", "unit") in adapters["unit"].calls
 
@@ -853,58 +852,6 @@ def test_collect_and_merge_keeps_one_row_per_position(tmp_path, monkeypatch):
     assert [r["custom_id"] for r in rows] == ["a", "c"]
 
 
-def test_build_output_payload_logs_malformed_json(caplog):
-    from mmirage.core.process.batch.collector import _build_output_payload
-
-    malformed_json = '{"question": "incomplete'
-    result_row = {
-        "custom_id": "row_123",
-        "generated_text": malformed_json,
-    }
-
-    with caplog.at_level("WARNING"):
-        output = _build_output_payload(result_row, custom_id="row_123")
-
-    assert output == {"caption": malformed_json}
-    assert "Failed to parse JSON for result row" in caplog.text
-    assert "custom_id=row_123" in caplog.text
-    assert "Treating as raw text" in caplog.text
-
-
-def test_build_output_payload_keeps_plain_text_silent(caplog):
-    from mmirage.core.process.batch.collector import _build_output_payload
-
-    result_row = {
-        "custom_id": "caption:multimodal:1",
-        "generated_text": 'The image features a solid orange background with the text "A Cat" displayed in a bold font.',
-    }
-
-    with caplog.at_level("WARNING"):
-        output = _build_output_payload(result_row, custom_id="caption:multimodal:1")
-
-    assert output == {
-        "caption": 'The image features a solid orange background with the text "A Cat" displayed in a bold font.'
-    }
-    assert "Failed to parse JSON for result row" not in caplog.text
-
-
-def test_build_output_payload_preserves_provider_error_status():
-    from mmirage.core.process.batch.collector import _build_output_payload
-
-    result_row = {
-        "custom_id": "formatted_answer:text:50",
-        "status": "error",
-        "error_message": "Unrecognized request argument supplied: expected_schema",
-    }
-
-    output = _build_output_payload(result_row, custom_id="formatted_answer:text:50")
-
-    assert output == {
-        "status": "error",
-        "error_message": "Unrecognized request argument supplied: expected_schema",
-    }
-
-
 def test_collect_and_merge_keeps_earlier_success_over_newer_error(
     tmp_path, monkeypatch
 ):
@@ -953,4 +900,4 @@ def test_collect_and_merge_keeps_earlier_success_over_newer_error(
         output_path=str(tmp_path / "merged.jsonl"),
     )
 
-    assert [row.get("caption") for row in rows] == ["first"]
+    assert [row.get("generated_text") for row in rows] == ["first"]
