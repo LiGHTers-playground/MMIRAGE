@@ -59,17 +59,17 @@ def _create_backend(config: ImageGenConfig) -> ImageGenerationBackend:
         client = config.external
         base_url = client.base_url
     elif config.backend == "sglang":
-        from mmirage.core.process.processors.image_gen.sglang_server import (
-            MMIRAGE_SGLANG_BASE_URL,
-        )
+        from mmirage.runtime.services import service_url_env_var
 
         assert config.sglang is not None  # validated in __post_init__
         client = config.sglang
-        base_url = os.environ.get(MMIRAGE_SGLANG_BASE_URL)
+        env_var = service_url_env_var(config.name)
+        base_url = os.environ.get(env_var)
         if not base_url:
             raise RuntimeError(
-                "backend='sglang' requires the MMIRAGE runner to launch the "
-                "shared SGLang server first. No MMIRAGE_SGLANG_BASE_URL was provided."
+                f"backend='sglang' needs the server of processor '{config.name}', "
+                f"which `mmirage run` starts and publishes as {env_var}; it is not set. "
+                "Launch shards with `mmirage run`, not `mmirage.shard_process` directly."
             )
     else:
         raise ValueError(f"Unknown image_gen backend={config.backend!r}")

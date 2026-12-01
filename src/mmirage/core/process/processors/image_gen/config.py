@@ -4,12 +4,15 @@ import logging
 import os
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
 from jinja2 import Environment, meta
 
 from mmirage.core.process.base import BaseProcessorConfig, ProcessorRegistry
 from mmirage.core.process.variables import BaseVar, OutputVar
+
+if TYPE_CHECKING:
+    from mmirage.runtime.services import SharedService
 
 logger = logging.getLogger(__name__)
 env = Environment()
@@ -51,13 +54,23 @@ class SGLangBackendConfig:
     request_model: Optional[str] = None
 
     port: Optional[int] = None
-    num_gpus: int = 1
+    num_gpus: Optional[int] = None
+    gpu_ids: Optional[List[int]] = None
     dtype: Optional[str] = None
     startup_timeout_seconds: int = 900
     extra_server_args: List[str] = field(default_factory=list)
     max_concurrent_requests: int = 1
 
     def __post_init__(self) -> None:
+        if self.num_gpus is not None and self.num_gpus < 1:
+            raise ValueError("num_gpus must be positive")
+        if self.gpu_ids is not None:
+            if not self.gpu_ids or any(gpu < 0 for gpu in self.gpu_ids):
+                raise ValueError("gpu_ids must contain non-negative GPU IDs")
+            if len(set(self.gpu_ids)) != len(self.gpu_ids):
+                raise ValueError("gpu_ids must not contain duplicates")
+            if self.num_gpus is not None and self.num_gpus != len(self.gpu_ids):
+                raise ValueError("num_gpus must match the length of gpu_ids")
         if not self.model_path:
             raise ValueError(
                 "backend='sglang' requires model_path to be set so MMIRAGE "
@@ -67,12 +80,6 @@ class SGLangBackendConfig:
             raise ValueError(
                 f"max_concurrent_requests must be a positive integer, got {self.max_concurrent_requests!r}."
             )
-
-    def resolved_base_url(self) -> str:
-        """Return the HTTP client URL for the shared local server."""
-        if self.port is None:
-            raise RuntimeError("SGLang server port has not been resolved yet.")
-        return f"http://127.0.0.1:{self.port}/v1"
 
 
 @dataclass
@@ -136,6 +143,17 @@ class ImageGenConfig(BaseProcessorConfig):
     def get_output_dir(self) -> str:
         """Return the normalised absolute output directory path."""
         return os.path.abspath(os.path.expanduser(self.output_dir))
+
+    def shared_services(self) -> List["SharedService"]:
+        """The SGLang server the launcher starts for backend='sglang', else none."""
+        if self.backend != "sglang":
+            return []
+        from mmirage.core.process.processors.image_gen.sglang_server import (
+            SGLangDiffusionService,
+        )
+
+        assert self.sglang is not None  # validated in __post_init__
+        return [SGLangDiffusionService(self.name, self.sglang)]
 
 
 @dataclass

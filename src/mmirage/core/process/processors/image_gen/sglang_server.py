@@ -1,4 +1,4 @@
-"""Shared SGLang Diffusion server lifecycle for MMIRAGE orchestration."""
+"""The SGLang Diffusion server an ``image_gen`` processor with backend='sglang' shares across shards."""
 
 from __future__ import annotations
 
@@ -15,42 +15,27 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from contextlib import contextmanager
-from typing import Any, Deque, Iterator, List, Optional
+from typing import Deque, Dict, List, Optional
 
 from mmirage.core.process.processors.image_gen.config import SGLangBackendConfig
+from mmirage.runtime.services import service_url_env_var
 
 logger = logging.getLogger(__name__)
 
-MMIRAGE_SGLANG_BASE_URL = "MMIRAGE_SGLANG_BASE_URL"
 DEFAULT_SGLANG_PORT = 30010
 SGLANG_PORT_SEARCH_ATTEMPTS = 100
 SGLANG_READINESS_POLL_SECONDS = 2.0
 
 
-def get_sglang_server_config(cfg: Any) -> Optional[SGLangBackendConfig]:
-    """Return the shared server config when this run uses backend='sglang'."""
-    processors = [
-        processor
-        for processor in cfg.processors
-        if getattr(processor, "type", None) == "image_gen"
-        and getattr(processor, "backend", None) == "sglang"
-    ]
-    if not processors:
-        return None
-    if len(processors) > 1:
-        names = ", ".join(f"'{p.name}'" for p in processors)
-        raise ValueError(
-            "Only one backend='sglang' image_gen processor is supported per run; "
-            f"found {names}"
-        )
-    return processors[0].sglang
+def base_url(port: int) -> str:
+    """HTTP client URL of a server listening on ``port`` on this host."""
+    return f"http://127.0.0.1:{port}/v1"
 
 
-def launch_sglang_server(config: SGLangBackendConfig) -> subprocess.Popen[bytes]:
-    """Launch the shared SGLang Diffusion server."""
-    if config.port is None:
-        raise RuntimeError("SGLang server port must be resolved before launch.")
+def launch_sglang_server(
+    config: SGLangBackendConfig, port: int
+) -> subprocess.Popen[bytes]:
+    """Launch the shared SGLang Diffusion server on ``port``."""
     executable = shutil.which("sglang")
     if executable is None:
         raise RuntimeError(
@@ -65,20 +50,28 @@ def launch_sglang_server(config: SGLangBackendConfig) -> subprocess.Popen[bytes]
         "--model-path",
         config.model_path,
         "--port",
-        str(config.port),
+        str(port),
         "--num-gpus",
-        str(config.num_gpus),
+        str(
+            len(config.gpu_ids) if config.gpu_ids is not None else config.num_gpus or 1
+        ),
     ]
     if config.dtype:
         cmd += ["--dtype", config.dtype]
     cmd += list(config.extra_server_args)
 
     logger.info("Starting shared SGLang Diffusion server: %s", _shell_join(cmd))
+    env = os.environ.copy()
+    if config.gpu_ids is not None:
+        env["CUDA_VISIBLE_DEVICES"] = _visible_devices(
+            config.gpu_ids, os.environ.get("CUDA_VISIBLE_DEVICES")
+        )
     proc: subprocess.Popen[bytes] = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
+        env=env,
     )
     output_tail: Deque[str] = deque(maxlen=40)
     setattr(proc, "_mmirage_output_tail", output_tail)
@@ -89,6 +82,23 @@ def launch_sglang_server(config: SGLangBackendConfig) -> subprocess.Popen[bytes]
     ).start()
     logger.info("Shared SGLang Diffusion server started with pid=%d", proc.pid)
     return proc
+
+
+def _visible_devices(gpu_ids: List[int], visible: Optional[str]) -> str:
+    """``CUDA_VISIBLE_DEVICES`` for ``gpu_ids``, counted among the GPUs already visible.
+
+    In a job that sees ``2,3``, ``gpu_ids: [1]`` means GPU 3.
+    """
+    if not visible:
+        return ",".join(str(gpu) for gpu in gpu_ids)
+    available = [device.strip() for device in visible.split(",") if device.strip()]
+    try:
+        return ",".join(available[gpu] for gpu in gpu_ids)
+    except IndexError:
+        raise ValueError(
+            f"gpu_ids {gpu_ids} exceed the {len(available)} GPU(s) visible "
+            f"through CUDA_VISIBLE_DEVICES={visible}"
+        ) from None
 
 
 def _require_sglang_diffusion_installation() -> None:
@@ -117,13 +127,10 @@ def _require_sglang_diffusion_installation() -> None:
 def wait_for_sglang_server(
     proc: subprocess.Popen[bytes],
     config: SGLangBackendConfig,
+    port: int,
 ) -> None:
-    """Wait until the shared SGLang server reports readiness."""
-    if config.port is None:
-        raise RuntimeError(
-            "SGLang server port must be resolved before readiness checks."
-        )
-    server_root = f"http://127.0.0.1:{config.port}"
+    """Wait until the shared SGLang server on ``port`` reports readiness."""
+    server_root = f"http://127.0.0.1:{port}"
     candidate_urls = (
         f"{server_root}/models",
         f"{server_root}/health",
@@ -196,53 +203,57 @@ def stop_sglang_server(proc: subprocess.Popen[bytes], grace_seconds: int = 30) -
     proc.wait()
 
 
-@contextmanager
-def shared_sglang_server(config: Optional[SGLangBackendConfig]) -> Iterator[None]:
-    """Launch one server for an orchestration scope and publish its base URL."""
-    if config is None:
-        yield
-        return
+class SGLangDiffusionService:
+    """The SGLang Diffusion server of one ``image_gen`` processor.
 
-    previous_base_url = os.environ.get(MMIRAGE_SGLANG_BASE_URL)
-    previous_port = config.port
-    attempted_ports: set[int] = set()
-    last_error: Optional[BaseException] = None
+    It starts on ``config.port`` (default 30010), or the next free port.
+    The port it got is kept here; the config is never changed.
+    """
 
-    try:
+    single_node = True
+
+    def __init__(self, name: str, config: SGLangBackendConfig) -> None:
+        self.name = name
+        self.config = config
+        self.port: Optional[int] = None
+        self._proc: Optional[subprocess.Popen[bytes]] = None
+
+    def start(self) -> Dict[str, str]:
+        """Launch the server, wait until it is ready, and publish its base URL."""
+        attempted_ports: set[int] = set()
+        last_error: Optional[BaseException] = None
         while len(attempted_ports) < SGLANG_PORT_SEARCH_ATTEMPTS:
-            port = _next_available_port(config, attempted_ports)
-            config.port = port
+            port = _next_available_port(self.config, attempted_ports)
             attempted_ports.add(port)
-
-            proc = launch_sglang_server(config)
+            proc = launch_sglang_server(self.config, port)
             try:
-                wait_for_sglang_server(proc, config)
-                os.environ[MMIRAGE_SGLANG_BASE_URL] = config.resolved_base_url()
-                yield
-                return
-            except RuntimeError as exc:
-                last_error = exc
-                if _is_address_in_use_failure(proc, port, exc):
-                    logger.warning(
-                        "SGLang port %d became unavailable during startup; trying another port",
-                        port,
-                    )
-                    continue
-                raise
-            finally:
-                if previous_base_url is None:
-                    os.environ.pop(MMIRAGE_SGLANG_BASE_URL, None)
-                else:
-                    os.environ[MMIRAGE_SGLANG_BASE_URL] = previous_base_url
+                wait_for_sglang_server(proc, self.config, port)
+            except BaseException as exc:
                 stop_sglang_server(proc)
+                if not isinstance(exc, RuntimeError) or not _is_address_in_use_failure(
+                    proc, port, exc
+                ):
+                    raise
+                last_error = exc
+                logger.warning(
+                    "SGLang port %d became unavailable during startup; trying another port",
+                    port,
+                )
+                continue
+            self.port, self._proc = port, proc
+            return {service_url_env_var(self.name): base_url(port)}
 
         raise RuntimeError(
             "Could not find an available localhost port for the shared SGLang "
             f"server after {SGLANG_PORT_SEARCH_ATTEMPTS} attempts starting at "
-            f"{previous_port or DEFAULT_SGLANG_PORT}."
+            f"{self.config.port or DEFAULT_SGLANG_PORT}."
         ) from last_error
-    finally:
-        config.port = previous_port
+
+    def stop(self) -> None:
+        """Stop the server if it is running."""
+        if self._proc is not None:
+            stop_sglang_server(self._proc)
+            self._proc = None
 
 
 def _next_available_port(

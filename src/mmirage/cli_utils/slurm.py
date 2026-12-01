@@ -12,9 +12,7 @@ from typing import List, Optional
 from mmirage import REQUIRES_PYTHON
 from mmirage.cli_utils.runtime import create_directories, expand_path, get_project_root
 from mmirage.config.config import MMirageConfig
-from mmirage.core.process.processors.image_gen.sglang_server import (
-    get_sglang_server_config,
-)
+from mmirage.runtime.services import collect_services
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +82,8 @@ def build_sbatch_script(
     ]
     if collect_stats:
         lines.append("export MMIRAGE_COLLECT_STATS=1")
-    sglang = get_sglang_server_config(cfg)
-    if sglang is not None:
+    single_node = _needs_single_node_job(cfg)
+    if single_node:
         lines.append(
             f"export MMIRAGE_SHARD_IDS={_bash_double_quote(','.join(map(str, shard_ids or [])))}"
         )
@@ -120,14 +118,14 @@ def build_sbatch_script(
         f'${{PYTHON_CMD}} -c "import sys; raise SystemExit(0 if sys.version_info >= {REQUIRES_PYTHON} else 2)" '
         f'|| {{ echo "MMIRAGE requires Python >= {min_python} on compute nodes" >&2; exit 2; }}; '
     )
-    if sglang is not None:
+    if single_node:
         lines.append(
             'srun "${srun_args[@]}" bash -c \''
             + python_setup
-            + 'exec ${PYTHON_CMD} -m mmirage.sglang_job --config "$MMIRAGE_CONFIG" '
-            '--shard-ids "$MMIRAGE_SHARD_IDS"\''
+            + "exec ${PYTHON_CMD} -m mmirage.runtime.service_job "
+            + '--config "$MMIRAGE_CONFIG" --shard-ids "$MMIRAGE_SHARD_IDS"\''
         )
-        lines.append('echo "Shared SGLang MMIRAGE job completed"')
+        lines.append('echo "MMIRAGE job with shared services completed"')
     else:
         lines.append(
             'srun "${srun_args[@]}" bash -c \''
@@ -137,6 +135,11 @@ def build_sbatch_script(
         )
         lines.append('echo "Shard ${SLURM_ARRAY_TASK_ID:-0} completed"')
     return "\n".join(lines) + "\n"
+
+
+def _needs_single_node_job(cfg: MMirageConfig) -> bool:
+    """Whether a shared service requires one job running the service and all workers."""
+    return any(service.single_node for service in collect_services(cfg))
 
 
 def submit_slurm_job(
@@ -149,9 +152,9 @@ def submit_slurm_job(
     project_root = get_project_root(cfg)
     report_dir = expand_path(cfg.execution_params.report_dir, project_root)
     create_directories([report_dir])
-    sglang = get_sglang_server_config(cfg)
-    output_name = "R-%x.%j.out" if sglang is not None else "R-%x.%A_%a.out"
-    error_name = "R-%x.%j.err" if sglang is not None else "R-%x.%A_%a.err"
+    single_node = _needs_single_node_job(cfg)
+    output_name = "R-%x.%j.out" if single_node else "R-%x.%A_%a.out"
+    error_name = "R-%x.%j.err" if single_node else "R-%x.%A_%a.err"
 
     command = [
         "sbatch",
@@ -172,10 +175,11 @@ def submit_slurm_job(
         command.append(f"--reservation={cfg.execution_params.reservation}")
 
     requested_shards = list(shard_ids or [])
-    if sglang is not None:
+    if single_node:
         if cfg.execution_params.nodes != 1:
             raise ValueError(
-                "backend='sglang' currently supports only execution_params.nodes=1"
+                "Shared services (e.g. image_gen with backend='sglang') currently "
+                "support only execution_params.nodes=1"
             )
     elif requested_shards:
         command.append(

@@ -55,13 +55,7 @@ def test_no_source_at_all_is_rejected(monkeypatch):
 
 
 def test_run_local_passes_the_shard_id_explicitly(monkeypatch):
-    # A literal shard_id: 0 in the YAML must not override the requested shard.
-    monkeypatch.setattr(
-        cli,
-        "load_mmirage_config",
-        lambda path: SimpleNamespace(loading_params=_params(shard_id=0)),
-    )
-    monkeypatch.setattr(cli, "get_sglang_server_config", lambda cfg: None)
+    # The shard id goes on the command line, never through the environment.
     calls = []
 
     def fake_run(command, env, check):

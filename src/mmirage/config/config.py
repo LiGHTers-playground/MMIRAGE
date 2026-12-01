@@ -204,6 +204,7 @@ class MMirageConfig:
                     "processor of the same type its own `name`"
                 )
             by_name[processor.name] = processor
+        self._check_sglang_gpu_ids()
         for i, output in enumerate(self.processing_params.outputs):
             if isinstance(output, FilterStep):
                 continue
@@ -219,3 +220,33 @@ class MMirageConfig:
                     f"outputs[{i}] '{output.name}' has type '{output.type}' but its "
                     f"processor '{processor.name}' has type '{processor.type}'"
                 )
+
+    def _check_sglang_gpu_ids(self) -> None:
+        """Several managed SGLang servers need disjoint ``gpu_ids`` each.
+
+        Two servers that both see every GPU would load their models on the
+        same one; ``sglang serve`` for diffusion models has no GPU option.
+        """
+        servers = [
+            p
+            for p in self.processors
+            if getattr(p, "backend", None) == "sglang"
+            and getattr(p, "sglang", None) is not None
+        ]
+        if len(servers) < 2:
+            return
+        owner: Dict[int, str] = {}
+        for server in servers:
+            ids = getattr(server, "sglang").gpu_ids
+            if not ids:
+                raise ValueError(
+                    f"Processor '{server.name}' needs sglang.gpu_ids: with several "
+                    "backend: sglang processors, each server must get its own GPUs"
+                )
+            for gpu in ids:
+                if gpu in owner:
+                    raise ValueError(
+                        f"Processors '{owner[gpu]}' and '{server.name}' both use GPU "
+                        f"{gpu}; give each backend: sglang processor disjoint gpu_ids"
+                    )
+                owner[gpu] = server.name
