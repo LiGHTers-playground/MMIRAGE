@@ -1,5 +1,6 @@
 """Configuration loading utilities for MMIRAGE pipeline."""
 
+import logging
 import os
 from typing import Any, Dict, List, TypeAlias, Union, cast
 
@@ -24,6 +25,8 @@ from mmirage.core.process.base import BaseProcessorConfig, OutputVar, ProcessorR
 from mmirage.core.process.processors.image_gen.config import ImageOutputMode
 
 EnvValue: TypeAlias = Union[str, List["EnvValue"], Dict[str, "EnvValue"]]
+
+logger = logging.getLogger(__name__)
 
 
 def load_mmirage_config(config_path: str) -> MMirageConfig:
@@ -126,6 +129,12 @@ def load_mmirage_config(config_path: str) -> MMirageConfig:
         return from_dict(clz, data, config=config)
 
     cfg = expand_env_vars(cfg)
+    loading = cfg.get("loading_params") if isinstance(cfg, dict) else None
+    if isinstance(loading, dict) and "output_dir" in loading:
+        logger.warning(
+            "loading_params.output_dir is no longer used and is ignored; "
+            "set output_dir on each entry of loading_params.datasets"
+        )
     config = Config(
         type_hooks={
             ImageOutputMode: image_output_mode_hook,

@@ -23,7 +23,7 @@ To install the library, clone it from GitHub and install it with pip.
 The base install does **not** include the local SGLang runtime:
 
 ```bash
-git clone git@github.com:EPFLiGHT/MMIRAGE.git
+git clone git@github.com:LiGHTers-playground/MMIRAGE.git
 cd MMIRAGE
 pip install -e .
 ```
@@ -81,19 +81,19 @@ The `docker-compose.yml` defines two services, `mmirage` (GPU) and `mmirage-cpu`
 
 Prebuilt images are published to GHCR for each push to `main`:
 
-- `ghcr.io/epflight/mmirage:latest-gpu` (linux/amd64)
-- `ghcr.io/epflight/mmirage:latest-cpu` (linux/amd64, linux/arm64)
+- `ghcr.io/lighters-playground/mmirage:latest-gpu` (linux/amd64)
+- `ghcr.io/lighters-playground/mmirage:latest-cpu` (linux/amd64, linux/arm64)
 
 How to use them:
 
 ```bash
 # GPU
-docker pull ghcr.io/epflight/mmirage:latest-gpu
-docker run --rm -it --gpus all ghcr.io/epflight/mmirage:latest-gpu
+docker pull ghcr.io/lighters-playground/mmirage:latest-gpu
+docker run --rm -it --gpus all ghcr.io/lighters-playground/mmirage:latest-gpu
 
 # CPU
-docker pull ghcr.io/epflight/mmirage:latest-cpu
-docker run --rm -it ghcr.io/epflight/mmirage:latest-cpu
+docker pull ghcr.io/lighters-playground/mmirage:latest-cpu
+docker run --rm -it ghcr.io/lighters-playground/mmirage:latest-cpu
 ```
 
 ### GPU

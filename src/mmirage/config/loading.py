@@ -24,7 +24,6 @@ class LoadingParams:
     Attributes:
         datasets: List of dataset configurations to load.
         state_dir: Shared directory for logical shard state/markers/retry tracking.
-        output_dir: Legacy top-level output directory. Prefer per-dataset output_dir.
         num_shards: Total number of shards to split the dataset into.
         shard_id: ID of this shard (0-indexed).
         batch_size: Batch size for processing samples.
@@ -39,7 +38,6 @@ class LoadingParams:
 
     datasets: List[BaseDataLoaderConfig] = field(default_factory=list)
     state_dir: str = DEFAULT_STATE_DIR
-    output_dir: str = ""
     num_shards: Union[int, str] = 1
     shard_id: Union[int, str] = 0
     batch_size: Union[int, str] = 1

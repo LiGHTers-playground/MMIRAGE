@@ -12,7 +12,7 @@ For a user-facing overview of the pipeline and architecture, see
 Clone the repository, create a virtual environment and install all dependencies including dev tools:
 
 ```bash
-git clone git@github.com:EPFLiGHT/MMIRAGE.git
+git clone git@github.com:LiGHTers-playground/MMIRAGE.git
 cd MMIRAGE
 python -m venv .venv
 source .venv/bin/activate
@@ -55,19 +55,20 @@ pytest tests/test_integration_batch_pipeline.py -v
 
 The test suite does **not** require a GPU or a live provider API key — heavy dependencies are monkeypatched in integration tests.
 
-### Shell-based smoke tests
+### SLURM smoke runs
 
-Two shell scripts run end-to-end pipeline smoke tests using mock data:
+Two example sbatch scripts run the mock configs end to end on a cluster:
 
 ```bash
 # Text-only pipeline
-bash tests/test_mock_data.sh
+MMIRAGE_ACCOUNT=<account> sbatch -A <account> examples/slurm/mock_data.sh
 
 # Vision pipeline
-bash tests/test_mock_vision.sh
+MMIRAGE_ACCOUNT=<account> sbatch -A <account> examples/slurm/mock_vision.sh
 ```
 
-These tests require a functional GPU environment and a working SGLang install (i.e. the `gpu` extra).
+Set `MMIRAGE_RESERVATION` to run in a reservation.
+These runs require a functional GPU environment and a working SGLang install (i.e. the `gpu` extra).
 
 ---
 

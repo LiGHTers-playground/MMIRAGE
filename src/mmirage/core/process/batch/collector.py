@@ -226,7 +226,10 @@ def collect_batches(
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Collect provider batch outputs and merge rows by source index."
+        description=(
+            "Write every request's raw provider result to a JSONL file. Same as "
+            "`mmirage merge --export-jsonl`, without resuming the shards."
+        )
     )
     parser.add_argument(
         "--metadata-path",
