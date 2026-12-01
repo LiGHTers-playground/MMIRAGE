@@ -45,6 +45,11 @@ class ShardStats:
     rows_written_by_dataset: Optional[List[int]] = None
     rows_filtered: Optional[int] = None
     rows_dropped_by_error: Optional[int] = None
+    # rows_errored: rows whose input was missing or whose output failed,
+    # counted per variable in errors_by_output; first_errors keeps a few.
+    rows_errored: Optional[int] = None
+    errors_by_output: Optional[Dict[str, int]] = None
+    first_errors: Optional[List[str]] = None
     throughput_rows_per_sec: Optional[float] = None
     gpu_util_mean: Optional[float] = None
     gpu_util_min: Optional[float] = None
@@ -92,6 +97,17 @@ class ShardStats:
             ),
             rows_filtered=_opt_int(data.get("rows_filtered")),
             rows_dropped_by_error=_opt_int(data.get("rows_dropped_by_error")),
+            rows_errored=_opt_int(data.get("rows_errored")),
+            errors_by_output=(
+                {str(k): int(v) for k, v in data["errors_by_output"].items()}
+                if isinstance(data.get("errors_by_output"), dict)
+                else None
+            ),
+            first_errors=(
+                [str(e) for e in data["first_errors"]]
+                if isinstance(data.get("first_errors"), list)
+                else None
+            ),
             throughput_rows_per_sec=_opt_float(data.get("throughput_rows_per_sec")),
             gpu_util_mean=_opt_float(data.get("gpu_util_mean")),
             gpu_util_min=_opt_float(data.get("gpu_util_min")),
@@ -148,6 +164,9 @@ class ShardStats:
             "rows_written_by_dataset": self.rows_written_by_dataset,
             "rows_filtered": self.rows_filtered,
             "rows_dropped_by_error": self.rows_dropped_by_error,
+            "rows_errored": self.rows_errored,
+            "errors_by_output": self.errors_by_output,
+            "first_errors": self.first_errors,
             "throughput_rows_per_sec": self.throughput_rows_per_sec,
             "gpu_util_mean": self.gpu_util_mean,
             "gpu_util_min": self.gpu_util_min,

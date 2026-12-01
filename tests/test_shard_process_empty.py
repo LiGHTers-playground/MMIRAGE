@@ -216,8 +216,9 @@ def test_zero_output_preserves_stale_output_when_later_check_fails(
     def _render_nothing(self, batch):
         return {key: [] for key in self.output_schema}
 
-    def _fail_check(self):
-        raise RuntimeError("later check failed")
+    def _fail_check(self, *snapshots):
+        if not snapshots:
+            raise RuntimeError("later check failed")
 
     monkeypatch.setattr(TemplateRenderer, "batch_render", _render_nothing)
     monkeypatch.setattr(shard_process.MMIRAGEMapper, "check_filter_errors", _fail_check)
@@ -232,4 +233,6 @@ def test_zero_output_preserves_stale_output_when_later_check_fails(
 
     assert load_from_disk(stale_dir)["source"] == ["stale"]
     with open(tmp_path / "state" / "shard_0" / "status.json") as f:
-        assert json.load(f)["status"] == "failed"
+        status = json.load(f)
+    assert status["status"] == "failed"
+    assert "later check failed" in status["error"]

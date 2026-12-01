@@ -34,6 +34,8 @@ class ShardSummary:
     running: int
     failed: int
     max_retries_exceeded: int
+    # Rows in error in the successful shards, kept or dropped per on_row_error.
+    rows_errored: int = 0
 
 
 def max_allowed_attempts(max_retries: int) -> int:
@@ -119,6 +121,7 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
     max_retries = cfg.execution_params.max_retries
     failed_shards: List[int] = []
     success_count = 0
+    rows_errored = 0
     running_count = 0
     exhausted_count = 0
     allowed_attempts = max_allowed_attempts(max_retries)
@@ -145,6 +148,7 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
         status, attempt_count = st.status, st.retry_count
         if status == "success":
             success_count += 1
+            rows_errored += (st.stats.rows_errored or 0) if st.stats else 0
         elif status == "running":
             running_count += 1
         elif is_retry_budget_exceeded(attempt_count, max_retries):
@@ -164,6 +168,7 @@ def check_failed_shards(cfg: MMirageConfig) -> Tuple[List[int], ShardSummary]:
         running=running_count,
         failed=len(failed_shards),
         max_retries_exceeded=exhausted_count,
+        rows_errored=rows_errored,
     )
     return failed_shards, summary
 
@@ -248,7 +253,9 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
         "rows_written": None,
         "rows_filtered": None,
         "rows_dropped_by_error": None,
+        "rows_errored": None,
     }
+    errors_by_output: Dict[str, int] = {}
     sum_runtime: float = 0.0
     runtimes: List[float] = []
     gpu_util_weighted: List[float] = []  # util * rows for weighted mean
@@ -281,9 +288,12 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
             ("rows_written", s.rows_written),
             ("rows_filtered", s.rows_filtered),
             ("rows_dropped_by_error", s.rows_dropped_by_error),
+            ("rows_errored", s.rows_errored),
         ):
             if value is not None:
                 total_row_counts[name] = (total_row_counts[name] or 0) + value
+        for name, count in (s.errors_by_output or {}).items():
+            errors_by_output[name] = errors_by_output.get(name, 0) + count
         if s.gpu_util_mean is not None and s.rows_processed:
             gpu_util_weighted.append(s.gpu_util_mean * s.rows_processed)
             gpu_total_rows_for_weight += s.rows_processed
@@ -362,6 +372,8 @@ def collect_bench_stats(cfg: MMirageConfig) -> Dict[str, Any]:
         "total_rows_written": total_row_counts["rows_written"],
         "total_rows_filtered": total_row_counts["rows_filtered"],
         "total_rows_dropped_by_error": total_row_counts["rows_dropped_by_error"],
+        "total_rows_errored": total_row_counts["rows_errored"],
+        "errors_by_output": errors_by_output or None,
         "wall_clock_runtime_seconds": wall_clock,
         "wall_clock_runtime_human": format_duration(wall_clock),
         "sum_shard_runtime_seconds": round(sum_runtime, 3) if runtimes else None,

@@ -14,8 +14,12 @@ from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import (
     InputVar,
     OutputVar,
+    RowError,
     VariableEnvironment,
 )
+
+# Error messages kept per shard, for status.json and the logs.
+MAX_KEPT_ERRORS = 5
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +43,7 @@ class MMIRAGEMapper:
         input_vars: List[InputVar],
         output_vars: List[OutputVar],
         context: Optional[ProcessorContext] = None,
+        on_row_error: str = "drop",
     ) -> None:
         """Initialize the MMIRAGE mapper.
 
@@ -48,7 +53,13 @@ class MMIRAGEMapper:
             output_vars: List of output variable definitions.
             context: The worker's context, shared by every processor: shard,
                 run id, and the ``--export-prompts`` path. Defaults to shard 0.
+            on_row_error: ``drop``, ``keep_null`` or ``fail``; see
+                ``ProcessingParams.on_row_error``.
         """
+        self.on_row_error = on_row_error
+        # Rows in error per input or output name, and the first few errors.
+        self.errors_by_output: Dict[str, int] = {}
+        self.first_errors: List[RowError] = []
         # Rows of the current dataset split seen so far, reset by begin_split.
         self._rows_in_split = 0
         self.processors: Dict[str, BaseProcessor] = dict()
@@ -90,8 +101,12 @@ class MMIRAGEMapper:
             that knows the batch's dataset indices can recover which rows
             survived without the environments carrying their own position.
 
+            Rows in error are handled per ``on_row_error``: absent with
+            ``drop``, present with ``keep_null``.
+
         Raises:
-            RuntimeError: If an output variable type has no registered processor.
+            RuntimeError: If an output variable type has no registered processor,
+                or a row fails with ``on_row_error: fail``.
         """
         batch_environment = VariableEnvironment.from_batch_input_variables(
             batch, self.input_vars, image_base_path
@@ -101,6 +116,12 @@ class MMIRAGEMapper:
         # rows already seen: batch_start + position is the row's split position.
         batch_start = self._rows_in_split
         self._rows_in_split += len(batch_environment)
+        # Rows in error, kept aside with their position so later steps never
+        # compute anything from a bad value; returned with keep_null.
+        set_aside: List[Tuple[int, VariableEnvironment]] = []
+        batch_environment, positions = self._set_aside_errors(
+            batch_environment, positions, set_aside
+        )
 
         for idx, output_var in enumerate(self.output_vars):
             # Every row was filtered out: nothing left for the later steps.
@@ -136,8 +157,88 @@ class MMIRAGEMapper:
             batch_environment = processor.batch_process_sample(
                 batch_environment, output_var
             )
+            batch_environment, positions = self._set_aside_errors(
+                batch_environment, positions, set_aside
+            )
 
+        if self.on_row_error == "keep_null" and set_aside:
+            return self._merge_back(batch_environment, positions, set_aside)
         return batch_environment, positions
+
+    def _set_aside_errors(
+        self,
+        envs: List[VariableEnvironment],
+        positions: List[int],
+        set_aside: List[Tuple[int, VariableEnvironment]],
+    ) -> Tuple[List[VariableEnvironment], List[int]]:
+        """Count the rows in error, move them to ``set_aside``, return the others."""
+        if not any(env.has_error() for env in envs):
+            return envs, positions
+        kept_envs: List[VariableEnvironment] = []
+        kept_positions: List[int] = []
+        for env, position in zip(envs, positions):
+            error = env.error
+            if error is None:
+                kept_envs.append(env)
+                kept_positions.append(position)
+                continue
+            if self.on_row_error == "fail":
+                raise RuntimeError(
+                    f"Row failed with on_row_error: fail ({error}). Use drop or "
+                    "keep_null to let a shard finish with some rows in error."
+                )
+            name = error.output_name
+            if name not in self.errors_by_output:
+                logger.warning(
+                    f"A row failed on '{name}': {error}. Rows in error are "
+                    f"handled per on_row_error ({self.on_row_error}); further "
+                    "errors on this variable are counted, not logged."
+                )
+            self.errors_by_output[name] = self.errors_by_output.get(name, 0) + 1
+            if len(self.first_errors) < MAX_KEPT_ERRORS:
+                self.first_errors.append(error)
+            set_aside.append((position, env))
+        return kept_envs, kept_positions
+
+    def _merge_back(
+        self,
+        envs: List[VariableEnvironment],
+        positions: List[int],
+        set_aside: List[Tuple[int, VariableEnvironment]],
+    ) -> Tuple[List[VariableEnvironment], List[int]]:
+        """Rows in error back among the others in position order, outputs they miss set to None."""
+        names = [v.name for v in self.output_vars if not isinstance(v, FilterStep)]
+        filled = []
+        for position, env in set_aside:
+            for name in names:
+                if name not in env.to_dict():
+                    env = env.with_variable(name, None)
+            filled.append((position, env))
+        merged = sorted([*zip(positions, envs), *filled], key=lambda row: row[0])
+        return [env for _, env in merged], [position for position, _ in merged]
+
+    @property
+    def may_drop_rows(self) -> bool:
+        """Whether a batch can come back shorter: a filter step, or dropped errors."""
+        return self.has_filter or self.on_row_error == "drop"
+
+    @property
+    def rows_errored(self) -> int:
+        """Rows in error so far, over every input and output."""
+        return sum(self.errors_by_output.values())
+
+    def check_row_errors(self, rows: int, max_rate: float) -> None:
+        """Fail when more than ``max_rate`` of the shard's ``rows`` are in error.
+
+        Raises:
+            RuntimeError: With the count per variable and the first errors.
+        """
+        if rows and self.rows_errored / rows > max_rate:
+            raise RuntimeError(
+                f"{self.rows_errored} of {rows} rows failed, above "
+                f"max_row_error_rate={max_rate}; by variable: {self.errors_by_output}; "
+                f"first errors: {[str(e) for e in self.first_errors]}"
+            )
 
     def total_rows_filtered(self) -> int:
         """Rows rejected by a filter predicate, summed over all filter steps."""

@@ -284,9 +284,10 @@ The config is rejected at load otherwise.
 A row whose predicate raises — for example, `None` in a comparison, a missing
 attribute or key inside a variable, or a type error — is dropped and counted
 in `rows_dropped_by_error` rather than `rows_filtered`. If a declared input's
-source field is missing or null in a row, input extraction fails the shard
-before the predicate runs, as for any other step. A step whose predicate raises
-on every row it sees in a dataset split fails the shard.
+source field is missing or null in a row, that is a row error handled by
+`on_row_error`: drop or keep_null within `max_row_error_rate`, or fail. The
+predicate never sees that row. A step whose predicate raises on every row it
+sees in a dataset split fails the shard.
 
 To let a model decide, compose an `llm` step with a typed `output_schema` and
 a filter on its verdict:
@@ -369,6 +370,34 @@ A dictionary describing the structure of each output sample. Values are Jinja2 t
 ### `processing_params.remove_columns`
 
 If `true`, all original columns are removed from the dataset before writing; only columns defined in `output_schema` are kept. Defaults to `false`.
+
+### `processing_params.on_row_error` and `max_row_error_rate`
+
+A row fails when one of its input keys is missing, an input image cannot be
+found, or a processor cannot compute one of its outputs. A failed row never
+gets an empty value in place of the failed one, and its later outputs are not
+computed.
+
+```yaml
+processing_params:
+  on_row_error: drop        # drop | keep_null | fail
+  max_row_error_rate: 0.01  # share of a shard's rows that may fail
+```
+
+| Value | Effect |
+|---|---|
+| `drop` (default) | The row is left out of the shard, like a row a filter step rejects |
+| `keep_null` | The row is kept in place; the failed output and every later one are `null`, and a `__mmirage_errors__` column says why (`""` for rows that did not fail). Filter steps after the failure do not apply to it |
+| `fail` | The first failed row fails the shard |
+
+With `drop` and `keep_null`, a shard whose failed rows exceed
+`max_row_error_rate` of its input rows fails, with the counts per variable and
+the first errors in its status. Otherwise it succeeds and records
+`rows_errored`, `errors_by_output` and `first_errors` in its stats, which
+`mmirage check` and `mmirage stats` report.
+
+Before this setting existed, a missing input key failed the whole shard. It now
+drops the row; set `on_row_error: fail` to keep the old behaviour.
 
 ---
 

@@ -39,6 +39,9 @@ from mmirage.shard_utils import (
 
 logger = logging.getLogger(__name__)
 
+# With on_row_error: keep_null, why each row failed ("" when it did not).
+ERRORS_COLUMN = "__mmirage_errors__"
+
 
 def _image_path_schema_cols(
     output_vars: List[OutputVar],
@@ -146,12 +149,20 @@ def rewrite_batch(
         # The mapper reports positions within this batch; `indices` turns them
         # into dataset positions.
         kept.extend(indices[position] for position in positions)
+    keep_errors = mapper.on_row_error == "keep_null"
     if not batch_environment:
         # The renderer returns {} for no rows, which `Dataset.map` rejects as a
         # schema mismatch; an empty list per output key is a valid 0-row batch.
-        return {key: [] for key in renderer.output_schema}
-    rendered_list = renderer.batch_render(batch_environment)
-    return rendered_list
+        empty: Dict[str, List[Any]] = {key: [] for key in renderer.output_schema}
+        if keep_errors:
+            empty[ERRORS_COLUMN] = []
+        return empty
+    rendered = renderer.batch_render(batch_environment)
+    if keep_errors:
+        rendered[ERRORS_COLUMN] = [
+            str(env.error) if env.error else "" for env in batch_environment
+        ]
+    return rendered
 
 
 def _map_split(
@@ -173,13 +184,14 @@ def _map_split(
     Processors are told which ``dataset_idx`` and ``split`` the rows belong to
     first, so batch requests can record where each result goes back.
 
-    With a filter step the map may return fewer rows than it received, which
+    With a filter step, or rows in error dropped per ``on_row_error``, the
+    map may return fewer rows than it received, which
     ``Dataset.map`` only accepts when every input column is removed. The kept
     row positions are collected instead, and when the caller wants the input
     columns they are selected back and joined column-wise onto the output.
     """
     mapper.begin_split(dataset_idx, split)
-    if not mapper.has_filter:
+    if not mapper.may_drop_rows:
         return split_ds.map(
             rewrite_batch,
             batched=True,
@@ -408,6 +420,7 @@ def main():
             context=ProcessorContext(
                 shard_id=shard_id, export_prompts_path=args.export_prompts
             ),
+            on_row_error=processing_params.on_row_error,
         )
         renderer = TemplateRenderer(processing_params.output_schema)
 
@@ -495,6 +508,12 @@ def main():
             mapper.check_filter_errors()
             for line in mapper.filter_summary():
                 logger.info(line)
+            mapper.check_row_errors(shard_rows, processing_params.max_row_error_rate)
+            if mapper.rows_errored:
+                logger.warning(
+                    f"{mapper.rows_errored} of {shard_rows} rows failed "
+                    f"({processing_params.on_row_error}): {mapper.errors_by_output}"
+                )
 
             for ds_idx, (ds_config, ds_to_write) in enumerate(
                 zip(datasets_config, ds_processed_all)
@@ -544,6 +563,9 @@ def main():
                 ],
                 rows_filtered=mapper.total_rows_filtered(),
                 rows_dropped_by_error=mapper.total_rows_dropped_by_error(),
+                rows_errored=mapper.rows_errored,
+                errors_by_output=dict(mapper.errors_by_output),
+                first_errors=[str(error) for error in mapper.first_errors],
                 gpu_util_mean=gpu_info["mean"],
                 gpu_util_min=gpu_info["min"],
                 gpu_util_max=gpu_info["max"],

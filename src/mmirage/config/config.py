@@ -1,7 +1,7 @@
 """Configuration dataclasses for MMIRAGE pipeline."""
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from mmirage.config.loading import LoadingParams
 from mmirage.core.process.base import BaseProcessorConfig
@@ -81,6 +81,9 @@ class ExecutionParams:
         return self.mode == "slurm"
 
 
+ROW_ERROR_POLICIES = ("drop", "keep_null", "fail")
+
+
 @dataclass
 class ProcessingParams:
     """Parameters for processing dataset samples.
@@ -95,6 +98,11 @@ class ProcessingParams:
         remove_columns: If True, removes all columns from original dataset.
         cast_images: If True, cast generated image path columns to the
             HuggingFace Image feature before saving.
+        on_row_error: What to do with a row whose input is missing or whose
+            output failed: ``drop`` it, keep it with the failed and later
+            outputs set to None (``keep_null``), or ``fail`` the shard.
+        max_row_error_rate: Share of a shard's rows that may fail before the
+            shard fails, with ``drop`` and ``keep_null``.
     """
 
     inputs: List[InputVar]
@@ -102,8 +110,20 @@ class ProcessingParams:
     output_schema: Dict[str, Any]
     remove_columns: bool = False
     cast_images: bool = True
+    on_row_error: Literal["drop", "keep_null", "fail"] = "drop"
+    max_row_error_rate: float = 0.01
 
     def __post_init__(self) -> None:
+        if self.on_row_error not in ROW_ERROR_POLICIES:
+            raise ValueError(
+                f"on_row_error must be one of {list(ROW_ERROR_POLICIES)}, "
+                f"got {self.on_row_error!r}"
+            )
+        if not 0 <= self.max_row_error_rate <= 1:
+            raise ValueError(
+                "max_row_error_rate must be between 0 and 1, "
+                f"got {self.max_row_error_rate!r}"
+            )
         # Outputs are ordered steps: each one may only read the inputs and the
         # outputs declared before it. Fail at config load rather than in the shard.
         context: List[BaseVar] = list(self.inputs)
