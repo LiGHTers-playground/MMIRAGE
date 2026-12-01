@@ -10,7 +10,7 @@ import yaml
 from datasets import Dataset, DatasetDict, load_from_disk
 
 from mmirage import shard_process
-from mmirage.core.writer.renderer import TemplateRenderer
+from mmirage.core.process.mapper import MMIRAGEMapper
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK_CONFIG = os.path.join(REPO_ROOT, "configs", "config_mock_custom_module.yaml")
@@ -100,10 +100,10 @@ def test_non_empty_shard_still_builds_mapper(tmp_path, monkeypatch):
 def test_map_yielding_zero_rows_writes_no_output_folder(tmp_path, monkeypatch):
     # Let the real mapper and custom processor run, but render every batch to
     # 0 rows so the map filters out all input.
-    def _render_nothing(self, batch):
-        return {key: [] for key in self.output_schema}
+    def _render_nothing(self, renderer, envs, positions):
+        return [], [], []
 
-    monkeypatch.setattr(TemplateRenderer, "batch_render", _render_nothing)
+    monkeypatch.setattr(MMIRAGEMapper, "render", _render_nothing)
     config_path = _write_config(
         tmp_path, num_rows=2, num_shards=1, shard_id=0, remove_columns=True
     )
@@ -190,10 +190,10 @@ def test_zero_output_dataset_clears_stale_output_from_a_previous_run(
 ):
     # Same hole on the other path: the shard has input rows but the map drops
     # all of them, so no folder is written and an earlier run's output stays.
-    def _render_nothing(self, batch):
-        return {key: [] for key in self.output_schema}
+    def _render_nothing(self, renderer, envs, positions):
+        return [], [], []
 
-    monkeypatch.setattr(TemplateRenderer, "batch_render", _render_nothing)
+    monkeypatch.setattr(MMIRAGEMapper, "render", _render_nothing)
     config_path = _write_config(
         tmp_path, num_rows=2, num_shards=1, shard_id=0, remove_columns=True
     )
@@ -213,14 +213,14 @@ def test_zero_output_dataset_clears_stale_output_from_a_previous_run(
 def test_zero_output_preserves_stale_output_when_later_check_fails(
     tmp_path, monkeypatch
 ):
-    def _render_nothing(self, batch):
-        return {key: [] for key in self.output_schema}
+    def _render_nothing(self, renderer, envs, positions):
+        return [], [], []
 
     def _fail_check(self, *snapshots):
         if not snapshots:
             raise RuntimeError("later check failed")
 
-    monkeypatch.setattr(TemplateRenderer, "batch_render", _render_nothing)
+    monkeypatch.setattr(MMIRAGEMapper, "render", _render_nothing)
     monkeypatch.setattr(shard_process.MMIRAGEMapper, "check_filter_errors", _fail_check)
     config_path = _write_config(
         tmp_path, num_rows=2, num_shards=1, shard_id=0, remove_columns=True

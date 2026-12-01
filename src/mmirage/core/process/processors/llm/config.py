@@ -7,15 +7,14 @@ import re
 from dataclasses import dataclass, field, fields
 from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Type
 
-from jinja2 import Environment, meta
 from pydantic import BaseModel, create_model
 from pydantic import Field as PydanticField
 
 from mmirage.core.process.base import BaseProcessorConfig, ProcessorRegistry
 from mmirage.core.process.variables import BaseVar, OutputVar
+from mmirage.core.templating import undeclared_names
 
 logger = logging.getLogger(__name__)
-env = Environment()
 
 
 def _parse_tp_size_from_env() -> int:
@@ -291,8 +290,7 @@ class LLMOutputVar(OutputVar):
         Returns:
             True if all template variables are declared, False otherwise.
         """
-        parsed_content = env.parse(self.prompt)
-        template_vars = meta.find_undeclared_variables(parsed_content)
+        template_vars = undeclared_names(self.prompt)
 
         var_names = set(map(lambda v: v.name, vars))
         undeclared_vars = template_vars - var_names

@@ -52,7 +52,7 @@ def test_keep_null_keeps_the_row_in_place_with_none_and_its_error():
 
     assert out["text"] == TEXTS
     assert out["extra"] == list(range(10))
-    assert out["n"][3] == "None"
+    assert out["n"][3] is None
     assert out[ERRORS_COLUMN][3] == "n: ValueError: bad row"
     assert out[ERRORS_COLUMN][0] == ""
     assert mapper.rows_errored == 1
@@ -98,3 +98,25 @@ def test_a_missing_input_key_fails_only_its_row():
 def test_bad_policy_values_are_rejected(field, value):
     with pytest.raises(ValueError, match=field):
         ProcessingParams(inputs=[], outputs=[], output_schema={}, **{field: value})
+
+
+def test_keep_null_renders_unread_inputs_as_null():
+    mapper = MMIRAGEMapper(
+        processor_configs=[],
+        input_vars=[
+            InputVar(name="first", key="first"),
+            InputVar(name="later", key="later"),
+        ],
+        output_vars=[],
+        on_row_error="keep_null",
+    )
+    out = _map_split(
+        Dataset.from_dict({"first": [None], "later": ["value"]}),
+        mapper=mapper,
+        renderer=TemplateRenderer({"later": "{{ later }}"}),
+        image_base_path=None,
+        batch_size=1,
+        remove_columns=True,
+        desc="test",
+    )
+    assert out["later"] == [None]

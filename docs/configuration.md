@@ -367,6 +367,14 @@ output needs just `name` and `type` — the value comes from your Python functio
 
 A dictionary describing the structure of each output sample. Values are Jinja2 templates that reference input or output variable names. Nested dicts and lists are supported.
 
+Templates, here and in prompts and filenames, are strict: reading a value a row
+does not have, such as `{{ answer.question }}` on an answer without a
+`question`, fails that row instead of rendering an empty string. The failure is
+named `output_schema` (or the output whose prompt failed) and handled per
+`on_row_error`. With `keep_null`, only the keys that cannot be rendered are
+`null`. Configs with a `batch_api` output still render `output_schema`
+leniently, since those values only arrive with `mmirage merge`.
+
 ### `processing_params.remove_columns`
 
 If `true`, all original columns are removed from the dataset before writing; only columns defined in `output_schema` are kept. Defaults to `false`.

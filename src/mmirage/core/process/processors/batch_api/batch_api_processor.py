@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple, override
+from typing import Any, Dict, List, Optional, override
 
 import jinja2
-from PIL import Image
 
+from mmirage.core import templating
 from mmirage.core.process.base import (
     BaseProcessor,
     ProcessorContext,
@@ -168,19 +168,6 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             f"{output_name}-{modality}-s{self.shard_id}-{self._batch_request_counter}"
         )
 
-    def build_multimodal_prompt(
-        self, prompt_template: str, var_env: VariableEnvironment
-    ) -> Tuple[str, List[Image.Image | str]]:
-        """Build a prompt and extract its images.
-
-        Returns:
-            (formatted_prompt, images)
-        """
-        jinja_template = jinja2.Template(prompt_template)
-        base_prompt = jinja_template.render(**var_env.to_dict())
-
-        return base_prompt, var_env.get_images()
-
     @override
     def begin_split(self, dataset_idx: int, split: str) -> None:
         """Record the dataset split whose rows the next batches belong to."""
@@ -216,18 +203,28 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
         text_only_indices: List[int] = []
         multimodal_indices: List[int] = []
         index_to_custom_id: Dict[int, str] = {}
+        # A row whose prompt cannot be rendered is not submitted.
+        prompts: Dict[int, str] = {}
+        failed: Dict[int, VariableEnvironment] = {}
+        template = templating.compile(output_var.prompt)
         for i in range(nb_samples):
+            try:
+                prompts[i] = template.render(**batch[i].to_dict())
+            except jinja2.TemplateError as exc:
+                failed[i] = batch[i].with_error(
+                    output_var.name, f"prompt: {exc}", type(exc).__name__
+                )
+                continue
             if batch[i].has_images():
                 multimodal_indices.append(i)
             else:
                 text_only_indices.append(i)
 
         if text_only_indices:
-            jinja_template = jinja2.Template(output_var.prompt)
             requests: List[Dict[str, Any]] = []
             source_indices: List[int] = []
             for global_i in text_only_indices:
-                base_prompt = jinja_template.render(**batch[global_i].to_dict())
+                base_prompt = prompts[global_i]
                 payload: Dict[str, Any] = {
                     "messages": [
                         {
@@ -265,9 +262,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             requests = []
             source_indices = []
             for global_i in multimodal_indices:
-                base_prompt, images = self.build_multimodal_prompt(
-                    output_var.prompt, batch[global_i]
-                )
+                base_prompt, images = prompts[global_i], batch[global_i].get_images()
                 content: List[Dict[str, Any]] = [{"type": "text", "text": base_prompt}]
 
                 for image_ref in images:
@@ -314,6 +309,9 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
 
         placeholders: List[VariableEnvironment] = []
         for i in range(nb_samples):
+            if i in failed:
+                placeholders.append(failed[i])
+                continue
             unique_id = index_to_custom_id[i]
             placeholder = f"__BATCH_SUBMITTED__:{unique_id}"
             placeholders.append(batch[i].with_variable(output_var.name, placeholder))

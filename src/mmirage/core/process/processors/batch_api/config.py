@@ -4,19 +4,17 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Dict, List, Literal, Optional
 
-from jinja2 import Environment, meta
-
 from mmirage.config.batch_provider import BatchProviderConfig
 from mmirage.core.process.base import BaseProcessorConfig, ProcessorRegistry
 from mmirage.core.process.batch.provider_resolution import (
     resolve_single_provider_config,
 )
 from mmirage.core.process.variables import BaseVar, OutputVar
+from mmirage.core.templating import undeclared_names
 
 logger = logging.getLogger(__name__)
 
 BATCH_API_PROCESSOR_TYPE = "batch_api"
-env = Environment()
 
 
 @dataclass
@@ -71,8 +69,7 @@ class BatchApiOutputVar(OutputVar):
 
     def is_computable(self, vars: List[BaseVar]) -> bool:
         """Check if all variables referenced in the prompt are available."""
-        parsed_content = env.parse(self.prompt)
-        template_vars = meta.find_undeclared_variables(parsed_content)
+        template_vars = undeclared_names(self.prompt)
 
         var_names = set(map(lambda v: v.name, vars))
         undeclared_vars = template_vars - var_names

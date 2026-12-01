@@ -6,16 +6,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from jinja2 import Environment, meta
-
 from mmirage.core.process.base import BaseProcessorConfig, ProcessorRegistry
 from mmirage.core.process.variables import BaseVar, OutputVar
+from mmirage.core.templating import undeclared_names
 
 if TYPE_CHECKING:
     from mmirage.runtime.services import SharedService
 
 logger = logging.getLogger(__name__)
-env = Environment()
 
 
 class ImageOutputMode(str, Enum):
@@ -202,14 +200,12 @@ class ImageGenOutputVar(OutputVar):
 
         undeclared: set[str] = set()
         for template in prompt_templates:
-            parsed_content = env.parse(template)
-            template_vars = meta.find_undeclared_variables(parsed_content)
+            template_vars = undeclared_names(template)
             undeclared |= template_vars - var_names
 
         # filename_template is rendered with reserved vars injected, so allow them.
         if self.filename_template:
-            parsed_content = env.parse(self.filename_template)
-            template_vars = meta.find_undeclared_variables(parsed_content)
+            template_vars = undeclared_names(self.filename_template)
             undeclared |= template_vars - var_names - reserved
 
         if undeclared:

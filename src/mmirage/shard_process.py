@@ -141,6 +141,9 @@ def rewrite_batch(
         Dictionary mapping output keys to lists of rendered values.
     """
     batch_environment, positions = mapper.rewrite_batch(batch, image_base_path)
+    rows, batch_environment, positions = mapper.render(
+        renderer, batch_environment, positions
+    )
     if kept is not None:
         if indices is None:
             raise ValueError(
@@ -149,16 +152,12 @@ def rewrite_batch(
         # The mapper reports positions within this batch; `indices` turns them
         # into dataset positions.
         kept.extend(indices[position] for position in positions)
-    keep_errors = mapper.on_row_error == "keep_null"
-    if not batch_environment:
-        # The renderer returns {} for no rows, which `Dataset.map` rejects as a
-        # schema mismatch; an empty list per output key is a valid 0-row batch.
-        empty: Dict[str, List[Any]] = {key: [] for key in renderer.output_schema}
-        if keep_errors:
-            empty[ERRORS_COLUMN] = []
-        return empty
-    rendered = renderer.batch_render(batch_environment)
-    if keep_errors:
+    # An empty list per output key, not {}: `Dataset.map` rejects {} as a
+    # schema mismatch but accepts a valid 0-row batch.
+    rendered: Dict[str, List[Any]] = {
+        key: [row[key] for row in rows] for key in renderer.output_schema
+    }
+    if mapper.on_row_error == "keep_null":
         rendered[ERRORS_COLUMN] = [
             str(env.error) if env.error else "" for env in batch_environment
         ]
@@ -422,7 +421,12 @@ def main():
             ),
             on_row_error=processing_params.on_row_error,
         )
-        renderer = TemplateRenderer(processing_params.output_schema)
+        # batch_api outputs are placeholders until `mmirage merge`, so
+        # templates reading their fields can only render leniently.
+        renderer = TemplateRenderer(
+            processing_params.output_schema,
+            strict=all(v.available_at_map_time for v in processing_params.outputs),
+        )
 
         try:
             # Start GPU polling after model loading so utilisation samples reflect

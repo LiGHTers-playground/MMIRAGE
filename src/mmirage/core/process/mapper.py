@@ -1,7 +1,9 @@
 """Mapper for orchestrating variable transformations."""
 
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, cast
+
+from jinja2 import TemplateError
 
 from mmirage.core.process.base import (
     BaseProcessor,
@@ -20,6 +22,9 @@ from mmirage.core.process.variables import (
 
 # Error messages kept per shard, for status.json and the logs.
 MAX_KEPT_ERRORS = 5
+
+if TYPE_CHECKING:
+    from mmirage.core.writer.renderer import TemplateRenderer
 
 logger = logging.getLogger(__name__)
 
@@ -177,28 +182,72 @@ class MMIRAGEMapper:
         kept_envs: List[VariableEnvironment] = []
         kept_positions: List[int] = []
         for env, position in zip(envs, positions):
-            error = env.error
-            if error is None:
+            if env.error is None:
                 kept_envs.append(env)
                 kept_positions.append(position)
                 continue
-            if self.on_row_error == "fail":
-                raise RuntimeError(
-                    f"Row failed with on_row_error: fail ({error}). Use drop or "
-                    "keep_null to let a shard finish with some rows in error."
-                )
-            name = error.output_name
-            if name not in self.errors_by_output:
-                logger.warning(
-                    f"A row failed on '{name}': {error}. Rows in error are "
-                    f"handled per on_row_error ({self.on_row_error}); further "
-                    "errors on this variable are counted, not logged."
-                )
-            self.errors_by_output[name] = self.errors_by_output.get(name, 0) + 1
-            if len(self.first_errors) < MAX_KEPT_ERRORS:
-                self.first_errors.append(error)
+            self._record_error(env.error)
             set_aside.append((position, env))
         return kept_envs, kept_positions
+
+    def _record_error(self, error: RowError) -> None:
+        """Count a failed row, or raise with ``on_row_error: fail``."""
+        if self.on_row_error == "fail":
+            raise RuntimeError(
+                f"Row failed with on_row_error: fail ({error}). Use drop or "
+                "keep_null to let a shard finish with some rows in error."
+            )
+        name = error.output_name
+        if name not in self.errors_by_output:
+            logger.warning(
+                f"A row failed on '{name}': {error}. Rows in error are "
+                f"handled per on_row_error ({self.on_row_error}); further "
+                "errors on this variable are counted, not logged."
+            )
+        self.errors_by_output[name] = self.errors_by_output.get(name, 0) + 1
+        if len(self.first_errors) < MAX_KEPT_ERRORS:
+            self.first_errors.append(error)
+
+    def render(
+        self,
+        renderer: "TemplateRenderer",
+        envs: List[VariableEnvironment],
+        positions: List[int],
+    ) -> Tuple[List[Dict[str, Any]], List[VariableEnvironment], List[int]]:
+        """Render ``output_schema`` for each row; a row that cannot render fails.
+
+        The failure is named ``output_schema`` and handled per
+        ``on_row_error`` like any other. Rows already in error (kept with
+        keep_null) and rows failing here with keep_null are rendered key by
+        key, with None for the keys that cannot be rendered.
+
+        Returns:
+            The rendered rows, and the environments and positions of the
+            rows kept, aligned with them.
+        """
+        rows: List[Dict[str, Any]] = []
+        kept_envs: List[VariableEnvironment] = []
+        kept_positions: List[int] = []
+        for env, position in zip(envs, positions):
+            if env.has_error():
+                row = renderer.render_lenient(env)
+            else:
+                try:
+                    row = renderer.render(env)
+                except TemplateError as exc:
+                    env = VariableEnvironment(
+                        dict(env.to_dict()),
+                        env.get_image_vars(),
+                        RowError("output_schema", str(exc), type(exc).__name__),
+                    )
+                    self._record_error(cast(RowError, env.error))
+                    if self.on_row_error == "drop":
+                        continue
+                    row = renderer.render_lenient(env)
+            rows.append(row)
+            kept_envs.append(env)
+            kept_positions.append(position)
+        return rows, kept_envs, kept_positions
 
     def _merge_back(
         self,
