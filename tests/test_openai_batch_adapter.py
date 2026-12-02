@@ -614,6 +614,31 @@ def test_openai_retrieve_results_uses_error_file_when_output_missing(monkeypatch
     ]
 
 
+def test_openai_retrieve_results_root_error_with_null_response(monkeypatch):
+    from types import SimpleNamespace
+
+    from mmirage.core.process.batch.openai_adapter import OpenAIBatchAdapter
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.batches = SimpleNamespace(
+                retrieve=lambda _: SimpleNamespace(
+                    status="completed", output_file_id=None, error_file_id="errors"
+                )
+            )
+            self.files = SimpleNamespace(
+                content=lambda _: SimpleNamespace(
+                    text='{"custom_id":"c1","response":null,'
+                    '"error":{"message":"request failed"}}\n'
+                )
+            )
+
+    monkeypatch.setattr("mmirage.core.process.batch.openai_adapter.OpenAI", FakeClient)
+    rows = OpenAIBatchAdapter().retrieve_results("batch", OpenAIBatchConfig())
+    assert rows[0]["status"] == "error"
+    assert rows[0]["error_message"] == "request failed"
+
+
 def test_openai_retrieve_results_reads_output_and_error_files(monkeypatch):
     from mmirage.core.process.batch.openai_adapter import OpenAIBatchAdapter
 
