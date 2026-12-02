@@ -32,13 +32,12 @@ def load_datasets_from_configs(
     valid_ds: List[DatasetLike] = []
     loader_by_type = {}
     for idx, ds_config in enumerate(configs):
-        loader = loader_by_type.get(ds_config.type)
-        if loader is None:
-            loader = AutoDataLoader.from_name(ds_config.type)()
-            loader_by_type[ds_config.type] = loader
-
         where = f"dataset at index {idx} (type={ds_config.type!r}, path={getattr(ds_config, 'path', None)!r})"
         try:
+            loader = loader_by_type.get(ds_config.type)
+            if loader is None:
+                loader = AutoDataLoader.from_name(ds_config.type)()
+                loader_by_type[ds_config.type] = loader
             ds = loader.from_config(ds_config)
         except Exception as e:
             raise RuntimeError(f"Failed to load {where}: {e}") from e

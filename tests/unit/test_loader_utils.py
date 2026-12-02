@@ -43,6 +43,20 @@ def test_loader_returning_none_raises(monkeypatch):
         )
 
 
+def test_loader_constructor_error_has_dataset_context(monkeypatch):
+    class BrokenLoader:
+        def __init__(self):
+            raise ValueError("constructor failed")
+
+    monkeypatch.setitem(DataLoaderRegistry._registry, "broken", BrokenLoader)
+    config = JSONLDataConfig(type="broken", output_dir="out", path="input.jsonl")
+    with pytest.raises(RuntimeError, match="index 0") as exc_info:
+        load_datasets_from_configs([config])
+    assert "broken" in str(exc_info.value)
+    assert "input.jsonl" in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
 def test_datasets_loaded_in_config_order(tmp_path):
     first = _write_jsonl(tmp_path / "first.jsonl", [{"text": "first"}])
     second = _write_jsonl(tmp_path / "second.jsonl", [{"text": "second"}])
