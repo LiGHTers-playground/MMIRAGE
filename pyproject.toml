@@ -19,7 +19,9 @@ dependencies = [
   "sentencepiece==0.2.1",
   "msgspec==0.21.1",
   "nest-asyncio==1.6.0",
-  "pyyaml==6.0.3",
+  # Ranges, not pins: sglang[diffusion]==0.5.10 (the image_gen extra) pins
+  # PyYAML==6.0.1 and, through moviepy, needs pillow<12.
+  "pyyaml>=6.0.1,<7",
   "json-repair==0.59.8",
   "tqdm==4.67.3",
   "datasets==4.8.5",
@@ -31,7 +33,7 @@ dependencies = [
   "pydantic==2.13.4",
   "jmespath==1.1.0",
   "jinja2==3.1.6",
-  "pillow==12.1.1",
+  "pillow>=11,<13",
   "typing-extensions==4.15.0",
   "humanize==4.15.0",
   "openai==2.6.1",
