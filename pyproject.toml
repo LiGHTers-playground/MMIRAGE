@@ -19,8 +19,6 @@ dependencies = [
   "sentencepiece==0.2.1",
   "msgspec==0.21.1",
   "nest-asyncio==1.6.0",
-  # Ranges, not pins: sglang[diffusion]==0.5.10 (the image_gen extra) pins
-  # PyYAML==6.0.1 and, through moviepy, needs pillow<12.
   "pyyaml>=6.0.1,<7",
   "json-repair==0.59.8",
   "tqdm==4.67.3",
