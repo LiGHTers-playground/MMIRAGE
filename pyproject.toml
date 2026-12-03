@@ -19,7 +19,7 @@ dependencies = [
   "sentencepiece==0.2.1",
   "msgspec==0.21.1",
   "nest-asyncio==1.6.0",
-  "pyyaml==6.0.3",
+  "pyyaml>=6.0.1,<7",
   "json-repair==0.59.8",
   "tqdm==4.67.3",
   "datasets==4.8.5",
@@ -31,7 +31,7 @@ dependencies = [
   "pydantic==2.13.4",
   "jmespath==1.1.0",
   "jinja2==3.1.6",
-  "pillow==12.1.1",
+  "pillow>=11,<13",
   "typing-extensions==4.15.0",
   "humanize==4.15.0",
   "openai==2.6.1",
@@ -45,6 +45,14 @@ gpu = [
   "sgl-kernel==0.3.21",
   "xgrammar==0.1.32",
   "compressed-tensors==0.15.0.1",
+  # sglang 0.5.10 only requires flash-attn-4>=4.0.0b4 and cutlass-dsl>=4.6.2,
+  # so a fresh install takes the newest of each; with flash-attn-4 4.0.0b41
+  # and cutlass-dsl 4.8.1, sgl-kernel's flash_attn_origin fails to import and
+  # SGLang cannot load Qwen2.5-VL. These are the versions of
+  # requirements-cscs-lock.txt.
+  "flash-attn-4==4.0.0b15",
+  "nvidia-cutlass-dsl==4.5.2",
+  "nvidia-cudnn-frontend==1.24.0",
 ]
 
 dev = [
