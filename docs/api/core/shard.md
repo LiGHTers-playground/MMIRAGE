@@ -1,33 +1,88 @@
-# Shard Utilities
+# Runtime
 
-## `mmirage.shard_process`
+## `mmirage.runtime.shard_worker`
 
-Main entry point for processing a single shard.
+Processes one shard: one round of outputs, then a save.
 
 ```{eval-rst}
-.. automodule:: mmirage.shard_process
+.. automodule:: mmirage.runtime.shard_worker
    :members:
    :undoc-members:
    :show-inheritance:
 ```
 
-## `mmirage.shard_utils`
+## `mmirage.runtime.state`
 
-Low-level helpers for shard state management, atomic saves, and status markers.
+Each shard's status.json, its liveness, and the reconciliation of dead running shards.
 
 ```{eval-rst}
-.. automodule:: mmirage.shard_utils
+.. automodule:: mmirage.runtime.state
    :members:
    :undoc-members:
    :show-inheritance:
 ```
 
-## `mmirage.merge_shards`
+## `mmirage.runtime.stats`
 
-Dataset shard merging logic.
+Per-shard statistics, the GPU poller and the aggregate report of `mmirage stats`.
 
 ```{eval-rst}
-.. automodule:: mmirage.merge_shards
+.. automodule:: mmirage.runtime.stats
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+## `mmirage.runtime.datasets_io`
+
+Dataset sharding, row counts and atomic saves.
+
+```{eval-rst}
+.. automodule:: mmirage.runtime.datasets_io
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+## `mmirage.runtime.merge`
+
+Merging shard_* folders into one dataset.
+
+```{eval-rst}
+.. automodule:: mmirage.runtime.merge
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+## `mmirage.runtime.rounds`
+
+Rounds between provider batch waits, and the saved row state.
+
+```{eval-rst}
+.. automodule:: mmirage.runtime.rounds
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+## `mmirage.runtime.resume`
+
+`mmirage merge` for batch_api configs.
+
+```{eval-rst}
+.. automodule:: mmirage.runtime.resume
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+## `mmirage.runtime.services`
+
+Starting the services shared by all shards.
+
+```{eval-rst}
+.. automodule:: mmirage.runtime.services
    :members:
    :undoc-members:
    :show-inheritance:
@@ -35,7 +90,7 @@ Dataset shard merging logic.
 
 ## `mmirage.cli_utils.status`
 
-Shard status checking and retry helpers.
+Shard status summary and retry helpers.
 
 ```{eval-rst}
 .. automodule:: mmirage.cli_utils.status

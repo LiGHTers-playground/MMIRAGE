@@ -10,9 +10,16 @@ import time
 from typing import List, Optional
 
 from mmirage import REQUIRES_PYTHON
-from mmirage.cli_utils.runtime import create_directories, expand_path, get_project_root
-from mmirage.config.config import MMirageConfig
+from mmirage.cli_utils.runtime import (
+    create_directories,
+)
+from mmirage.config.schema import MMirageConfig
+from mmirage.runtime.paths import (
+    expand_path,
+    get_project_root,
+)
 from mmirage.runtime.services import collect_services
+from mmirage.runtime.state import slurm_job_gone
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +137,7 @@ def build_sbatch_script(
         lines.append(
             'srun "${srun_args[@]}" bash -c \''
             + python_setup
-            + "exec ${PYTHON_CMD} -m mmirage.shard_process "
+            + "exec ${PYTHON_CMD} -m mmirage.runtime.shard_worker "
             + '--config "$MMIRAGE_CONFIG" --shard-id "$SLURM_ARRAY_TASK_ID"\''
         )
         lines.append('echo "Shard ${SLURM_ARRAY_TASK_ID:-0} completed"')
@@ -216,23 +223,6 @@ def submit_slurm_job(
             "Unable to parse job id from sbatch output: %s", result.stdout.strip()
         )
         return None
-
-
-def slurm_job_gone(job_id: int | str) -> bool:
-    """Return True only when squeue confirms the job is no longer queued.
-
-    Any other squeue failure counts as "still queued".
-    """
-    result = subprocess.run(
-        ["squeue", "-h", "-j", str(job_id)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode == 0:
-        return not result.stdout.strip()
-    # Once Slurm purges a finished job (after MinJobAge), squeue rejects its id.
-    return "Invalid job id specified" in result.stderr
 
 
 def wait_for_slurm_job(job_id: int, cfg: MMirageConfig) -> None:

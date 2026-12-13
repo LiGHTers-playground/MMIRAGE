@@ -12,28 +12,39 @@ from dataclasses import asdict
 from typing import Dict, List, Optional
 
 from mmirage.cli_utils.runtime import (
-    non_empty_path,
     setup_runtime,
     validate_edf_env_path,
 )
-from mmirage.cli_utils.slurm import require_slurm, submit_slurm_job, wait_for_slurm_job
+from mmirage.cli_utils.slurm import (
+    require_slurm,
+    submit_slurm_job,
+    wait_for_slurm_job,
+)
 from mmirage.cli_utils.status import (
     check_failed_shards,
-    collect_bench_stats,
-    get_shard_status,
     is_retry_budget_exceeded,
-    shard_state_dir,
     status_exit_code,
     submit_failed_shards,
 )
-from mmirage.config.config import MMirageConfig
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import MMirageConfig
 from mmirage.core.process.batch.collector import collect_batches
 from mmirage.core.process.batch.status_checker import check_batches
 from mmirage.core.process.processors.batch_api.config import BATCH_API_PROCESSOR_TYPE
-from mmirage.merge_shards import MergeReport, merge_from_config, merge_input_dir
+from mmirage.runtime.merge import MergeReport, merge_from_config, merge_input_dir
+from mmirage.runtime.paths import (
+    non_empty_path,
+)
 from mmirage.runtime.resume import resume_batches
 from mmirage.runtime.services import collect_services, running_services
+from mmirage.runtime.state import (
+    read_status,
+    reconcile_stale_running,
+    shard_state_dir,
+)
+from mmirage.runtime.stats import (
+    aggregate_bench_stats,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +67,13 @@ def run_local(
     Returns:
         Process return code from shard execution.
     """
-    command = [sys.executable, "-m", "mmirage.shard_process", "--config", config_path]
+    command = [
+        sys.executable,
+        "-m",
+        "mmirage.runtime.shard_worker",
+        "--config",
+        config_path,
+    ]
     if export_prompts_path is not None:
         command.extend(["--export-prompts", export_prompts_path])
     if shard_id is not None:
@@ -113,6 +130,7 @@ def _launch_local(
                 service_env=service_env,
             )
 
+        reconcile_stale_running(cfg)
         failed_shards, summary = check_failed_shards(cfg)
         if status_exit_code(failed_shards, summary) == 0:
             logger.info("All shards completed successfully")
@@ -124,9 +142,9 @@ def _launch_local(
         candidates = sorted(set(failed_shards) | set(runtime_failed))
         retryable_shards: List[int] = []
         for shard_id in candidates:
-            _, state_attempt_count = get_shard_status(
+            state_attempt_count = read_status(
                 shard_state_dir(shard_id, state_root)
-            )
+            ).retry_count
             memory_attempt_count = attempts_by_shard.get(shard_id, 0)
             effective_attempt_count = max(state_attempt_count, memory_attempt_count)
 
@@ -204,6 +222,7 @@ def launch_pipeline(
                 return 0
 
             wait_for_slurm_job(job_id, cfg)
+            reconcile_stale_running(cfg)
             failed_shards, summary = check_failed_shards(cfg)
             status_code = status_exit_code(failed_shards, summary)
             if status_code == 0:
@@ -215,6 +234,7 @@ def launch_pipeline(
             return status_code
 
         wait_for_slurm_job(job_id, cfg)
+        reconcile_stale_running(cfg)
         failed_shards, summary = check_failed_shards(cfg)
 
         if status_exit_code(failed_shards, summary) == 0:
@@ -587,6 +607,7 @@ def handle_submit(
         return 0
 
     wait_for_slurm_job(job_id, cfg)
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     status_code = status_exit_code(failed_shards, summary)
     if status_code == 0:
@@ -613,6 +634,7 @@ def handle_check(args: argparse.Namespace, cfg: MMirageConfig, config_path: str)
             logger.warning("--retry and --stats are ignored for batch_api configs.")
         return check_batches(cfg, args.metadata_path)
 
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     print(json.dumps(asdict(summary), indent=2))
 
@@ -649,6 +671,7 @@ def handle_retry(args: argparse.Namespace, cfg: MMirageConfig, config_path: str)
     if require_slurm(cfg, "retry") != 0:
         return 1
 
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     print(json.dumps(asdict(summary), indent=2))
 
@@ -681,7 +704,7 @@ def handle_stats(
     Returns:
         Exit code: 0 always (stats are informational).
     """
-    report = collect_bench_stats(cfg)
+    report = aggregate_bench_stats(cfg)
     print(json.dumps(report, indent=2))
     return 0
 

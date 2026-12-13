@@ -34,7 +34,7 @@ from mmirage.core.process.batch.provider_resolution import resolve_provider_conf
 from mmirage.core.process.batch.registry import BatchAdapterRegistry
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +226,10 @@ def collect_batches(
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Collect provider batch outputs and merge rows by source index."
+        description=(
+            "Write every request's raw provider result to a JSONL file. Same as "
+            "`mmirage merge --export-jsonl`, without resuming the shards."
+        )
     )
     parser.add_argument(
         "--metadata-path",
@@ -259,7 +262,7 @@ def main(argv: List[str] | None = None) -> int:
     """
     args = _build_arg_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
 
     try:
         return collect_batches(
