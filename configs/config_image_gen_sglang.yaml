@@ -47,7 +47,6 @@ loading_params:
       type: JSONL
       output_dir: tests/output/image_gen
   num_shards: 4  # shard workers share one MMIRAGE-launched localhost server
-  shard_id: ${SLURM_ARRAY_TASK_ID}
   batch_size: 64
 
 processing_params:

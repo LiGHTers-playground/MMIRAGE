@@ -3,7 +3,7 @@ import json
 from batch_fixtures import RecordingAdapter, UnitBatchConfig
 
 from mmirage.config.batch_provider import BatchProviderConfig
-from mmirage.core.process.base import ProcessorRegistry
+from mmirage.core.process.base import ProcessorContext, ProcessorRegistry
 from mmirage.core.process.processors.batch_api.config import BatchApiProcessorConfig
 
 
@@ -72,11 +72,17 @@ def test_orchestrator_writes_provider_neutral_metadata_with_flush_reason(tmp_pat
 
     assert first["provider"] == "unit"
     assert first["flush_reason"] == "full_chunk"
-    assert first["custom_id_to_source_index"] == {"x1": 0}
+    assert first["receipt_version"] == 2
+    assert first["requests"] == {
+        "x1": {"dataset_idx": 0, "split": "", "source_index": 0, "output_name": ""}
+    }
     assert isinstance(first["request_hash"], str) and len(first["request_hash"]) == 64
 
     assert second["flush_reason"] == "finalize"
-    assert second["custom_id_to_source_index"] == {"x2": 1}
+    assert second["receipt_version"] == 2
+    assert second["requests"] == {
+        "x2": {"dataset_idx": 0, "split": "", "source_index": 1, "output_name": ""}
+    }
     assert second["provider_batch_id"].startswith("batch-chunk-")
 
 
@@ -113,7 +119,9 @@ def test_batch_api_processor_passes_shard_id_to_orchestrators(tmp_path, unit_pro
         ),
     )
 
-    processor = ProcessorRegistry.get_processor("batch_api")(config, shard_id=2)
+    processor = ProcessorRegistry.get_processor("batch_api")(
+        config, ProcessorContext(shard_id=2)
+    )
 
     assert processor._text_orchestrator.shard_id == 2
     assert processor._multimodal_orchestrator.shard_id == 2

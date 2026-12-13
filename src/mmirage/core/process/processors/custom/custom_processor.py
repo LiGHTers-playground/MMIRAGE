@@ -6,11 +6,16 @@ import logging
 import multiprocessing
 import os
 import time
-from typing import Any, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from pebble import ProcessExpired, ProcessPool
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
+)
 from mmirage.core.process.processors.custom.config import (
     CustomOutputVar,
     CustomProcessorConfig,
@@ -24,6 +29,7 @@ from mmirage.core.process.variables import VariableEnvironment
 logger = logging.getLogger(__name__)
 
 
+@ProcessorRegistry.register("custom", CustomProcessorConfig, CustomOutputVar)
 class CustomProcessor(BaseProcessor[CustomOutputVar]):
     """Processor that runs user-provided Python scripts in a persistent, isolated process pool.
 
@@ -31,21 +37,24 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
     isolates them from the parent's state) and misbehaving scripts trip a circuit breaker.
     """
 
-    def __init__(self, config: CustomProcessorConfig, shard_id: int = 0) -> None:
+    def __init__(
+        self, config: CustomProcessorConfig, context: Optional[ProcessorContext] = None
+    ) -> None:
         """Initialize the processor and eagerly start the worker pool.
 
         Args:
             config: Custom module configuration.
-            shard_id: Shard index for this worker.
+            context: The worker's context.
 
         Raises:
             FileNotFoundError: If ``config.script_path`` does not exist.
         """
         start_time = time.time()
-        super().__init__(config=config, shard_id=shard_id)
+        super().__init__(config, context)
         self.config: CustomProcessorConfig = config
         self._error_count = 0
         self._timeout_count = 0
+        self._rows_fallback = 0
         self._is_broken = False
         self._trip_reason = ""
 
@@ -75,10 +84,12 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
     ) -> List[VariableEnvironment]:
         """Process a batch of data rows through the user's custom function.
 
-        Rows are scheduled in parallel and reassembled in input order. Timeouts and
-        script exceptions are absorbed with ``fallback_value``; their counters are
-        cumulative over the shard and never reset, so once ``max_timeouts`` or
-        ``max_errors`` is crossed the pool is stopped and every later call raises.
+        Rows are scheduled in parallel and reassembled in input order. A row that
+        times out or whose script raises gets ``fallback_value`` when it is set
+        (counted in ``rows_fallback``), and a row error otherwise. Timeouts and
+        errors are also counted over the shard, never reset: once ``max_timeouts``
+        or ``max_errors`` (when set) is reached, the pool is stopped and every
+        later call raises.
 
         Args:
             batch: Rows to process.
@@ -98,6 +109,8 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
 
         # to guarantee strict input ordering
         results: List[Any] = [None] * len(batch)
+        # Row index -> (message, exception type) for the rows that failed.
+        failures: Dict[int, Tuple[str, str]] = {}
 
         row_dicts = [dict(env.to_dict()) for env in batch]
 
@@ -126,31 +139,40 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
 
             except concurrent.futures.TimeoutError:
                 self._timeout_count += 1
-                logger.warning(f"Row {index} timed out. Applying fallback value.")
-                results[index] = copy.deepcopy(self.config.fallback_value)
-
-                if self._timeout_count >= self.config.max_timeouts:
+                failures[index] = (
+                    f"timed out after {self.config.timeout_ms} ms",
+                    "TimeoutError",
+                )
+                limit = self.config.max_timeouts
+                if limit is not None and self._timeout_count >= limit:
                     self._trip_circuit_breaker(
                         "Max timeouts reached. Tripping circuit breaker and shutting down pool."
                     )
             except ProcessExpired as e:
                 # critical error : process died unexpectedly during its execution
                 self._trip_circuit_breaker(f"Worker process crashed fatally : {e}")
-            except Exception as e:
-                # if user script raises exception
-                logger.error(
-                    f"User script raised an exception on row {index}: {e}. Applying fallback value."
-                )
-                results[index] = copy.deepcopy(self.config.fallback_value)
+            except Exception as e:  # whatever the user script raised
+                failures[index] = (str(e), type(e).__name__)
                 self._error_count += 1
-                if self._error_count >= self.config.max_errors:
+                limit = self.config.max_errors
+                if limit is not None and self._error_count >= limit:
                     self._trip_circuit_breaker(
                         "Max errors reached. Tripping circuit breaker and shutting down pool."
                     )
 
         updated_batch = []
-        for env, result in zip(batch, results):
-            updated_batch.append(env.with_variable(output_var.name, result))
+        for index, (env, result) in enumerate(zip(batch, results)):
+            if index not in failures:
+                updated_batch.append(env.with_variable(output_var.name, result))
+            elif self.config.fallback_value is not None:
+                self._rows_fallback += 1
+                logger.debug(
+                    f"Row {index} failed ({failures[index][0]}); fallback used"
+                )
+                fallback = copy.deepcopy(self.config.fallback_value)
+                updated_batch.append(env.with_variable(output_var.name, fallback))
+            else:
+                updated_batch.append(env.with_error(output_var.name, *failures[index]))
 
         return updated_batch
 
@@ -173,15 +195,8 @@ class CustomProcessor(BaseProcessor[CustomOutputVar]):
         self._pool.join()
         raise RuntimeError(f"Custom processor circuit breaker tripped: {reason}")
 
-    def get_token_counts(self) -> TokenCounts:
-        """Return zero token counts as this is not an LLM processor."""
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
-    def get_load_time(self) -> float:
-        """Return the time taken to initialize the processor and its pool."""
-        return self._load_time
-
-
-ProcessorRegistry.register("custom", CustomProcessorConfig, CustomOutputVar)(
-    CustomProcessor
-)
+    def metrics(self) -> ProcessorMetrics:
+        """Seconds spent starting the worker pool."""
+        return ProcessorMetrics(
+            load_seconds=self._load_time, rows_fallback=self._rows_fallback
+        )

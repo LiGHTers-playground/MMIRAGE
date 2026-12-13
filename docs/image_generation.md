@@ -134,9 +134,18 @@ processors:
 
 MMIRAGE selects an available localhost port, starting at `30010` unless `port`
 is configured. It launches `sglang serve`, waits for a health or models endpoint,
-shares the resolved URL with shard workers, and stops the process when the run
-ends. In SLURM mode, the shard workers in the job share that server. A config may
-contain at most one `image_gen` processor with `backend: sglang`.
+runs every shard against that server, and stops the server when the run ends.
+In SLURM mode, MMIRAGE submits one job (`execution_params.nodes: 1`) that starts
+the server and then all shard workers, instead of a job array.
+
+A config may contain several `image_gen` processors with `backend: sglang`, each
+with its own `name` (see [Configuration](configuration.md#processors)). Each gets
+its own server, started one after the other on its own port, and each processor
+sends its requests to its own server. Each must set a non-empty, disjoint
+`sglang.gpu_ids` list, for example `[0]` and `[1]`. MMIRAGE starts each server with
+`CUDA_VISIBLE_DEVICES` set to its GPUs, counted among those the job already
+sees: in a job whose `CUDA_VISIBLE_DEVICES` is `2,3`, `[1]` means GPU 3. Check
+that each model fits on its GPUs.
 
 See `configs/config_image_gen_sglang.yaml` for a complete SLURM example.
 
@@ -146,7 +155,8 @@ See `configs/config_image_gen_sglang.yaml` for a complete SLURM example.
 |---|---|---|---|
 | `model_path` | `str` | required | Model path passed to `sglang serve --model-path` |
 | `port` | `int` or `null` | `null` | Preferred localhost port; automatic selection starts at `30010` when omitted |
-| `num_gpus` | `int` | `1` | Value passed to `sglang serve --num-gpus` |
+| `num_gpus` | `int` or `null` | `1` | Value passed to `sglang serve --num-gpus`; must match the length of `gpu_ids` if both are set |
+| `gpu_ids` | `list[int]` or `null` | `null` | GPUs of this server, counted among those visible to the job; sets its `CUDA_VISIBLE_DEVICES` and `--num-gpus`. Required, and disjoint, when several processors use `backend: sglang` |
 | `dtype` | `str` or `null` | `null` | Optional value passed to `sglang serve --dtype` |
 | `startup_timeout_seconds` | `int` | `900` | Maximum time to wait for server readiness |
 | `extra_server_args` | `list[str]` | `[]` | Additional command-line arguments appended to `sglang serve` |

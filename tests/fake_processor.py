@@ -1,6 +1,7 @@
 """A registered in-process processor for mapper and shard tests.
 
 Sets ``output_var.name`` to ``len(text)`` and records the batch sizes it saw.
+A row whose text is "bad" fails with a row error.
 """
 
 from dataclasses import dataclass
@@ -10,7 +11,6 @@ from mmirage.core.process.base import (
     BaseProcessor,
     BaseProcessorConfig,
     ProcessorRegistry,
-    TokenCounts,
 )
 from mmirage.core.process.variables import BaseVar, OutputVar
 
@@ -30,18 +30,15 @@ class FakeOutputVar(OutputVar):
 
 @ProcessorRegistry.register("fake_len", FakeConfig, FakeOutputVar)
 class FakeLenProcessor(BaseProcessor[FakeOutputVar]):
-    def __init__(self, config, shard_id: int = 0) -> None:
-        super().__init__(config, shard_id=shard_id)
+    def __init__(self, config, context=None) -> None:
+        super().__init__(config, context)
         self.batch_sizes: List[int] = []
 
     def batch_process_sample(self, batch, output_var):
         self.batch_sizes.append(len(batch))
         return [
-            env.with_variable(output_var.name, len(env.get("text"))) for env in batch
+            env.with_error(output_var.name, "bad row", "ValueError")
+            if env.get("text") == "bad"
+            else env.with_variable(output_var.name, len(env.get("text")))
+            for env in batch
         ]
-
-    def get_token_counts(self) -> TokenCounts:
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
-    def get_load_time(self) -> float:
-        return 0.0
