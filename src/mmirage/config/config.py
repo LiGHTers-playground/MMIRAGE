@@ -7,6 +7,7 @@ from mmirage.config.loading import LoadingParams
 from mmirage.core.process.base import BaseProcessorConfig
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import BaseVar, InputVar, OutputVar
+from mmirage.core.writer.renderer import TemplateRenderer
 
 
 @dataclass
@@ -126,6 +127,20 @@ class ProcessingParams:
             # A filter step declares no variable of its own.
             if not isinstance(output_var, FilterStep):
                 context.append(output_var)
+
+        # Jinja renders an unknown name as "", so a typo would silently empty a
+        # field. Only inputs and non-filter outputs are available to the schema.
+        available = {var.name for var in context}
+        unknown = {
+            key: sorted(TemplateRenderer({key: tmpl}).undeclared_variables(available))
+            for key, tmpl in self.output_schema.items()
+        }
+        unknown = {key: names for key, names in unknown.items() if names}
+        if unknown:
+            raise ValueError(
+                f"output_schema references unknown variables (by schema key): {unknown}. "
+                f"Available variables: {sorted(available)}"
+            )
 
     @staticmethod
     def _filter_label(step: FilterStep) -> str:
