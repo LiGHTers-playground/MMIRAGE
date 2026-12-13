@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pebble import ProcessExpired
 
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
 from mmirage.core.process.base import ProcessorRegistry
 from mmirage.core.process.processors.custom import worker
 from mmirage.core.process.processors.custom.config import (

@@ -7,45 +7,31 @@ environment variables they publish (for example a server's base URL).
 
 from __future__ import annotations
 
-import re
 from contextlib import ExitStack, contextmanager
-from typing import TYPE_CHECKING, Dict, Iterator, List, Protocol
+from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Set
+
+from mmirage.core.process.services import SharedService, service_url_env_var
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 
-class SharedService(Protocol):
-    """A process the launcher runs for the duration of a run."""
+def collect_services(
+    cfg: "MMirageConfig", processor_names: Optional[Set[str]] = None
+) -> List[SharedService]:
+    """The services the processors of ``cfg`` need, none started yet.
 
-    # The processor the service belongs to.
-    name: str
-    # Workers must run on the service's node: SLURM then starts one job that
-    # runs the service and every shard worker, instead of a job array.
-    single_node: bool
-
-    def start(self) -> Dict[str, str]:
-        """Start the service; return the env vars that tell workers how to reach it."""
-        ...
-
-    def stop(self) -> None:
-        """Stop the service; a no-op if it is not running."""
-        ...
-
-
-def service_url_env_var(name: str) -> str:
-    """Env var through which the service of processor ``name`` publishes its URL."""
-    return f"MMIRAGE_SERVICE_{re.sub(r'[^A-Z0-9]', '_', name.upper())}_BASE_URL"
-
-
-def collect_services(cfg: "MMirageConfig") -> List[SharedService]:
-    """The services every processor of ``cfg`` needs, none started yet.
+    Args:
+        cfg: The config.
+        processor_names: Only these processors' services; all when None.
 
     Raises:
         ValueError: If two processor names map to the same env var.
     """
     services: List[SharedService] = []
     for processor in cfg.processors:
+        if processor_names is not None and processor.name not in processor_names:
+            continue
         declare = getattr(processor, "shared_services", None)
         if declare is not None:
             services.extend(declare())
