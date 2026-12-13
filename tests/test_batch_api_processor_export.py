@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from batch_fixtures import UnitBatchConfig
 
-from mmirage.core.process.base import ProcessorRegistry
+from mmirage.core.process.base import ProcessorContext, ProcessorRegistry
 from mmirage.core.process.processors.batch_api.config import (
     BatchApiOutputVar,
     BatchApiProcessorConfig,
@@ -23,11 +23,12 @@ def test_batch_api_processor_exports_to_single_file_with_batch_ids(
             max_chunk_bytes=10,
             metadata_output_path=str(tmp_path / "meta.jsonl"),
         ),
-        export_prompts_dir=str(export_file),
     )
 
     processor_cls = ProcessorRegistry.get_processor("batch_api")
-    processor = processor_cls(config)
+    processor = processor_cls(
+        config, ProcessorContext(export_prompts_path=str(export_file))
+    )
 
     assert processor._text_orchestrator is not None
     assert processor._multimodal_orchestrator is not None
@@ -80,11 +81,12 @@ def test_batch_api_processor_exports_what_batch_process_sample_buffered(
             max_chunk_bytes=1000,
             metadata_output_path=str(tmp_path / "meta.jsonl"),
         ),
-        export_prompts_dir=str(tmp_path / "exports"),
     )
 
     processor_cls = ProcessorRegistry.get_processor("batch_api")
-    processor = processor_cls(config)
+    processor = processor_cls(
+        config, ProcessorContext(export_prompts_path=str(tmp_path / "exports"))
+    )
     output_var = BatchApiOutputVar(
         name="answer",
         type="batch_api",
@@ -147,11 +149,12 @@ def test_batch_api_processor_export_mode_allows_empty_metadata_output_path(
     config = BatchApiProcessorConfig(
         type="batch_api",
         provider_config=UnitBatchConfig(provider="unit", metadata_output_path=""),
-        export_prompts_dir=str(tmp_path / "exports"),
     )
 
     processor_cls = ProcessorRegistry.get_processor("batch_api")
-    processor = processor_cls(config)
+    processor = processor_cls(
+        config, ProcessorContext(export_prompts_path=str(tmp_path / "exports"))
+    )
 
     assert processor._text_orchestrator._export_prompts_path is not None
 
@@ -163,12 +166,17 @@ def test_batch_api_processor_request_ids_differ_across_shards(tmp_path, unit_pro
             provider="unit",
             metadata_output_path=str(tmp_path / "meta.jsonl"),
         ),
-        export_prompts_dir=str(tmp_path / "exports"),
     )
 
     processor_cls = ProcessorRegistry.get_processor("batch_api")
-    shard_0 = processor_cls(config, shard_id=0)
-    shard_1 = processor_cls(config, shard_id=1)
+    shard_0 = processor_cls(
+        config,
+        ProcessorContext(shard_id=0, export_prompts_path=str(tmp_path / "exports")),
+    )
+    shard_1 = processor_cls(
+        config,
+        ProcessorContext(shard_id=1, export_prompts_path=str(tmp_path / "exports")),
+    )
 
     first_id_shard_0 = shard_0._next_custom_id("answer", "text")
     first_id_shard_1 = shard_1._next_custom_id("answer", "text")

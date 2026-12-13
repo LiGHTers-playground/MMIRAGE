@@ -4,8 +4,7 @@ This module provides configuration dataclasses and utilities for loading
 and validating MMIRAGE pipeline configurations.
 """
 
-from mmirage.config.config import MMirageConfig, ProcessingParams
-from mmirage.config.loading import LoadingParams
+from mmirage.config.schema import LoadingParams, MMirageConfig, ProcessingParams
 
 __all__ = [
     "MMirageConfig",

@@ -9,34 +9,42 @@ import os
 import subprocess
 import sys
 from dataclasses import asdict
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from mmirage.cli_utils.runtime import (
-    non_empty_path,
     setup_runtime,
     validate_edf_env_path,
 )
-from mmirage.cli_utils.slurm import require_slurm, submit_slurm_job, wait_for_slurm_job
+from mmirage.cli_utils.slurm import (
+    require_slurm,
+    submit_slurm_job,
+    wait_for_slurm_job,
+)
 from mmirage.cli_utils.status import (
     check_failed_shards,
-    collect_bench_stats,
-    get_shard_status,
     is_retry_budget_exceeded,
-    shard_state_dir,
     status_exit_code,
     submit_failed_shards,
 )
-from mmirage.config.config import MMirageConfig
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import MMirageConfig
 from mmirage.core.process.batch.collector import collect_batches
 from mmirage.core.process.batch.status_checker import check_batches
 from mmirage.core.process.processors.batch_api.config import BATCH_API_PROCESSOR_TYPE
-from mmirage.core.process.processors.image_gen.sglang_server import (
-    MMIRAGE_SGLANG_BASE_URL,
-    get_sglang_server_config,
-    shared_sglang_server,
+from mmirage.runtime.merge import MergeReport, merge_from_config, merge_input_dir
+from mmirage.runtime.paths import (
+    non_empty_path,
 )
-from mmirage.merge_shards import MergeReport, merge_from_config, merge_input_dir
+from mmirage.runtime.resume import resume_batches
+from mmirage.runtime.services import collect_services, running_services
+from mmirage.runtime.state import (
+    read_status,
+    reconcile_stale_running,
+    shard_state_dir,
+)
+from mmirage.runtime.stats import (
+    aggregate_bench_stats,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +54,7 @@ def run_local(
     shard_id: Optional[int] = None,
     collect_stats: bool = False,
     export_prompts_path: Optional[str] = None,
+    service_env: Optional[Dict[str, str]] = None,
 ) -> int:
     """Run one shard in the current Python environment.
 
@@ -54,32 +63,106 @@ def run_local(
         shard_id: Optional shard id, passed to the worker as ``--shard-id``.
         collect_stats: If True, enable GPU utilization polling in the shard process.
         export_prompts_path: Optional file path for exporting batch prompts instead of submitting them.
+        service_env: Env vars published by the run's shared services.
     Returns:
         Process return code from shard execution.
     """
-    cfg = load_mmirage_config(config_path)
-    sglang = get_sglang_server_config(cfg)
-    if sglang is not None and not os.environ.get(MMIRAGE_SGLANG_BASE_URL):
-        with shared_sglang_server(sglang):
-            return run_local(
-                config_path,
-                shard_id,
-                collect_stats=collect_stats,
-                export_prompts_path=export_prompts_path,
-            )
-
-    command = [sys.executable, "-m", "mmirage.shard_process", "--config", config_path]
+    command = [
+        sys.executable,
+        "-m",
+        "mmirage.runtime.shard_worker",
+        "--config",
+        config_path,
+    ]
     if export_prompts_path is not None:
         command.extend(["--export-prompts", export_prompts_path])
     if shard_id is not None:
         command.extend(["--shard-id", str(shard_id)])
-    env = os.environ.copy()
+    env = {**os.environ, **(service_env or {})}
     if collect_stats:
         env["MMIRAGE_COLLECT_STATS"] = "1"
 
     logger.info("Running local shard processing: %s", " ".join(command))
     result = subprocess.run(command, env=env, check=False)
     return result.returncode
+
+
+def _launch_local(
+    cfg: MMirageConfig,
+    config_path: str,
+    auto_retry: bool,
+    collect_stats: bool,
+    export_prompts_path: Optional[str],
+    service_env: Dict[str, str],
+) -> int:
+    """Run every shard locally, then retry the failed ones if ``auto_retry``."""
+    # Every shard, one after the other; retries then re-run the failed ones.
+    shard_ids: List[int] = list(range(cfg.loading_params.get_num_shards()))
+    if not auto_retry:
+        exit_codes = [
+            run_local(
+                config_path,
+                shard_id,
+                collect_stats=collect_stats,
+                export_prompts_path=export_prompts_path,
+                service_env=service_env,
+            )
+            for shard_id in shard_ids
+        ]
+        failed = [shard_id for shard_id, rc in zip(shard_ids, exit_codes) if rc]
+        if failed:
+            logger.error("Shards failed: %s", ",".join(map(str, failed)))
+            return 1
+        logger.info("All shards completed successfully")
+        return 0
+
+    attempts_by_shard: Dict[int, int] = {}
+    state_root = cfg.loading_params.get_state_root()
+    while True:
+        run_exit_codes = {}
+        for shard_id in shard_ids:
+            attempts_by_shard[shard_id] = attempts_by_shard.get(shard_id, 0) + 1
+            run_exit_codes[shard_id] = run_local(
+                config_path,
+                shard_id,
+                collect_stats=collect_stats,
+                export_prompts_path=export_prompts_path,
+                service_env=service_env,
+            )
+
+        reconcile_stale_running(cfg)
+        failed_shards, summary = check_failed_shards(cfg)
+        if status_exit_code(failed_shards, summary) == 0:
+            logger.info("All shards completed successfully")
+            return 0
+
+        runtime_failed = [
+            shard_id for shard_id, rc in run_exit_codes.items() if rc != 0
+        ]
+        candidates = sorted(set(failed_shards) | set(runtime_failed))
+        retryable_shards: List[int] = []
+        for shard_id in candidates:
+            state_attempt_count = read_status(
+                shard_state_dir(shard_id, state_root)
+            ).retry_count
+            memory_attempt_count = attempts_by_shard.get(shard_id, 0)
+            effective_attempt_count = max(state_attempt_count, memory_attempt_count)
+
+            if not is_retry_budget_exceeded(
+                effective_attempt_count,
+                cfg.execution_params.max_retries,
+            ):
+                retryable_shards.append(shard_id)
+
+        if not retryable_shards:
+            logger.error("Pipeline ended with shards that exceeded max retries")
+            return 1
+
+        logger.warning(
+            "Retrying failed shards locally: %s",
+            ",".join(map(str, retryable_shards)),
+        )
+        shard_ids = retryable_shards
 
 
 def launch_pipeline(
@@ -113,76 +196,15 @@ def launch_pipeline(
         return 1
 
     if not cfg.execution_params.is_slurm():
-        sglang = get_sglang_server_config(cfg)
-        if sglang is not None and not os.environ.get(MMIRAGE_SGLANG_BASE_URL):
-            with shared_sglang_server(sglang):
-                return launch_pipeline(
-                    cfg,
-                    config_path,
-                    force_retry=force_retry,
-                    require_completion=require_completion,
-                    collect_stats=collect_stats,
-                    export_prompts_path=export_prompts_path,
-                )
-
-        initial_shard_id = cfg.loading_params.get_shard_id()
-        if not auto_retry:
-            exit_code = run_local(
+        with running_services(collect_services(cfg)) as service_env:
+            return _launch_local(
+                cfg,
                 config_path,
-                initial_shard_id,
+                auto_retry,
                 collect_stats=collect_stats,
                 export_prompts_path=export_prompts_path,
+                service_env=service_env,
             )
-            if exit_code == 0:
-                logger.info("All shards completed successfully")
-            return exit_code
-
-        shard_ids: List[int] = [initial_shard_id]
-        attempts_by_shard = {initial_shard_id: 0}
-        state_root = cfg.loading_params.get_state_root()
-        while True:
-            run_exit_codes = {}
-            for shard_id in shard_ids:
-                attempts_by_shard[shard_id] = attempts_by_shard.get(shard_id, 0) + 1
-                run_exit_codes[shard_id] = run_local(
-                    config_path,
-                    shard_id,
-                    collect_stats=collect_stats,
-                    export_prompts_path=export_prompts_path,
-                )
-
-            failed_shards, summary = check_failed_shards(cfg)
-            if status_exit_code(failed_shards, summary) == 0:
-                logger.info("All shards completed successfully")
-                return 0
-
-            runtime_failed = [
-                shard_id for shard_id, rc in run_exit_codes.items() if rc != 0
-            ]
-            candidates = sorted(set(failed_shards) | set(runtime_failed))
-            retryable_shards: List[int] = []
-            for shard_id in candidates:
-                _, state_attempt_count = get_shard_status(
-                    shard_state_dir(shard_id, state_root)
-                )
-                memory_attempt_count = attempts_by_shard.get(shard_id, 0)
-                effective_attempt_count = max(state_attempt_count, memory_attempt_count)
-
-                if not is_retry_budget_exceeded(
-                    effective_attempt_count,
-                    cfg.execution_params.max_retries,
-                ):
-                    retryable_shards.append(shard_id)
-
-            if not retryable_shards:
-                logger.error("Pipeline ended with shards that exceeded max retries")
-                return 1
-
-            logger.warning(
-                "Retrying failed shards locally: %s",
-                ",".join(map(str, retryable_shards)),
-            )
-            shard_ids = retryable_shards
 
     shard_ids: List[int] = []
 
@@ -200,6 +222,7 @@ def launch_pipeline(
                 return 0
 
             wait_for_slurm_job(job_id, cfg)
+            reconcile_stale_running(cfg)
             failed_shards, summary = check_failed_shards(cfg)
             status_code = status_exit_code(failed_shards, summary)
             if status_code == 0:
@@ -211,6 +234,7 @@ def launch_pipeline(
             return status_code
 
         wait_for_slurm_job(job_id, cfg)
+        reconcile_stale_running(cfg)
         failed_shards, summary = check_failed_shards(cfg)
 
         if status_exit_code(failed_shards, summary) == 0:
@@ -399,9 +423,22 @@ def build_argparser() -> argparse.ArgumentParser:
         ),
     )
     merge_parser.add_argument(
+        "--export-jsonl",
         "--output-path",
+        dest="export_jsonl",
         default=None,
-        help="batch_api configs only: JSONL file path for the merged batch results (required)",
+        help=(
+            "batch_api configs only: also write every request's raw provider "
+            "result to this JSONL file"
+        ),
+    )
+    merge_parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help=(
+            "Merge the shards that succeeded even if others are missing or failed; "
+            "for batch_api configs, count requests without a result as row errors"
+        ),
     )
     add_metadata_path_argument(merge_parser)
 
@@ -441,6 +478,9 @@ def build_argparser() -> argparse.ArgumentParser:
 def log_merge_reports(reports: List[MergeReport]) -> None:
     """Log merge summary for one or more datasets."""
     for report in reports:
+        if report.used_shards == 0:
+            logger.info("Dataset %s is empty; nothing merged", report.dataset_name)
+            continue
         skipped_total = report.skipped_invalid_dirs + report.skipped_zero_rows
         logger.info(
             "Merged dataset %s: shards=%d rows=%d output=%s skipped=%d "
@@ -503,12 +543,14 @@ def handle_run(args: argparse.Namespace, cfg: MMirageConfig, config_path: str) -
         Exit code for the run operation.
     """
     if args.shard_id is not None:
-        return run_local(
-            config_path,
-            args.shard_id,
-            collect_stats=args.stats,
-            export_prompts_path=args.export_prompts,
-        )
+        with running_services(collect_services(cfg)) as service_env:
+            return run_local(
+                config_path,
+                args.shard_id,
+                collect_stats=args.stats,
+                export_prompts_path=args.export_prompts,
+                service_env=service_env,
+            )
 
     exit_code = launch_pipeline(
         cfg,
@@ -521,9 +563,18 @@ def handle_run(args: argparse.Namespace, cfg: MMirageConfig, config_path: str) -
     if exit_code != 0:
         return exit_code
 
-    if cfg.execution_params.merge:
+    if cfg.execution_params.merge and uses_batch_api(cfg):
+        logger.info(
+            "Batch requests submitted; run `mmirage merge` once the provider "
+            "batches complete (`mmirage check` shows their status)."
+        )
+    elif cfg.execution_params.merge:
         logger.info("Execution_params.merge is true; merging shard outputs")
-        reports = merge_from_config(cfg)
+        try:
+            reports = merge_from_config(cfg)
+        except RuntimeError as exc:
+            logger.error("%s", exc)
+            return 1
         log_merge_reports(reports)
 
     return 0
@@ -556,6 +607,7 @@ def handle_submit(
         return 0
 
     wait_for_slurm_job(job_id, cfg)
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     status_code = status_exit_code(failed_shards, summary)
     if status_code == 0:
@@ -582,6 +634,7 @@ def handle_check(args: argparse.Namespace, cfg: MMirageConfig, config_path: str)
             logger.warning("--retry and --stats are ignored for batch_api configs.")
         return check_batches(cfg, args.metadata_path)
 
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     print(json.dumps(asdict(summary), indent=2))
 
@@ -618,6 +671,7 @@ def handle_retry(args: argparse.Namespace, cfg: MMirageConfig, config_path: str)
     if require_slurm(cfg, "retry") != 0:
         return 1
 
+    reconcile_stale_running(cfg)
     failed_shards, summary = check_failed_shards(cfg)
     print(json.dumps(asdict(summary), indent=2))
 
@@ -650,7 +704,7 @@ def handle_stats(
     Returns:
         Exit code: 0 always (stats are informational).
     """
-    report = collect_bench_stats(cfg)
+    report = aggregate_bench_stats(cfg)
     print(json.dumps(report, indent=2))
     return 0
 
@@ -660,8 +714,9 @@ def handle_merge(
 ) -> int:
     """Merge shard outputs defined in config.loading_params.datasets.
 
-    For batch_api configs, the shards only hold submission placeholders, so the
-    completed provider results are retrieved and merged into --output-path.
+    For batch_api configs, the shards awaiting provider batches are resumed
+    first: their results are injected, the remaining outputs run and the
+    shards are written; then the shards are merged as for any config.
 
     Args:
         args: Parsed CLI namespace.
@@ -672,12 +727,27 @@ def handle_merge(
         Exit code for merge outcome.
     """
     if uses_batch_api(cfg):
-        if not args.output_path:
-            logger.error("--output-path is required to merge batch_api results")
+        try:
+            if args.export_jsonl:
+                collect_batches(cfg, args.export_jsonl, args.metadata_path)
+            done = resume_batches(cfg, args.metadata_path, args.allow_partial)
+        except (RuntimeError, ValueError) as exc:
+            logger.error("%s", exc)
             return 1
-        return collect_batches(cfg, args.output_path, args.metadata_path)
+        if not done:
+            logger.error(
+                "Some shards submitted a further round of batch requests; run "
+                "`mmirage merge` again once those batches complete."
+            )
+            return 1
 
-    reports = merge_from_config(cfg, output_root=args.output_dir)
+    try:
+        reports = merge_from_config(
+            cfg, output_root=args.output_dir, allow_partial=args.allow_partial
+        )
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
     log_merge_reports(reports)
     return 0
 

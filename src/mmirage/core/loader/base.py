@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, Optional, Type, TypeVar
+from typing import Callable, Generic, Optional, Type, TypeVar
 
 from datasets import Dataset, DatasetDict
+
+from mmirage.registry import Registry
 
 
 @dataclass
@@ -63,23 +65,19 @@ class BaseDataLoader(abc.ABC, Generic[C]):
 
 
 class DataLoaderRegistry:
-    """Registry for managing and accessing available data loaders.
+    """Data loader classes, with their configuration classes, by type name.
 
-    Provides a centralized registry for data loader classes and their
-    associated configuration classes, allowing dynamic loader instantiation
-    based on type names.
-
-    Attributes:
-        _registry: Mapping from loader name to registered loader class.
-        _config_registry: Mapping from loader name to its configuration class.
+    Loaders self-register at import time with the ``register`` decorator.
     """
 
-    _registry = dict()
-    _config_registry = dict()
+    _loaders: Registry[Type[BaseDataLoader]] = Registry("data loader")
+    _configs: Registry[Type[BaseDataLoaderConfig]] = Registry("data loader config")
 
     @classmethod
-    def register(cls, name: str, config_cls: Type[BaseDataLoaderConfig]) -> Callable:
-        """Register a data loader class.
+    def register(
+        cls, name: str, config_cls: Type[BaseDataLoaderConfig]
+    ) -> Callable[[Type[BaseDataLoader]], Type[BaseDataLoader]]:
+        """Class decorator registering a data loader and its configuration class.
 
         Args:
             name: String identifier for the loader.
@@ -89,68 +87,30 @@ class DataLoaderRegistry:
             Decorator function to register the loader class.
         """
 
-        def inner_register(clazz: Any):
-            cls._registry[name] = clazz
-            cls._config_registry[name] = config_cls
+        def inner_register(clazz: Type[BaseDataLoader]) -> Type[BaseDataLoader]:
+            cls._configs.register(name, config_cls)
+            cls._loaders.register(name, clazz)
             return clazz
 
         return inner_register
 
     @classmethod
-    def get_processor(cls, name: str) -> Type[BaseDataLoader]:
+    def get_loader(cls, name: str) -> Type[BaseDataLoader]:
         """Get a registered loader class by name.
-
-        Args:
-            name: String identifier of the loader.
-
-        Returns:
-            The registered loader class.
 
         Raises:
             ValueError: If no loader is registered under the given name.
         """
-        if name not in cls._registry:
-            raise ValueError(
-                f"Loader {name} not registered. Available loaders are {list(cls._registry.keys())}"
-            )
+        return cls._loaders.get(name)
 
-        return cls._registry[name]
+    # Former name, kept for code written against it.
+    get_processor = get_loader
 
     @classmethod
     def get_config_cls(cls, name: str) -> Type[BaseDataLoaderConfig]:
         """Get a registered configuration class by loader name.
 
-        Args:
-            name: String identifier of the loader.
-
-        Returns:
-            The registered configuration class.
-
         Raises:
             ValueError: If no loader is registered under the given name.
         """
-        if name not in cls._config_registry:
-            raise ValueError(
-                f"Loader {name} not registered. Available loaders are {list(cls._config_registry.keys())}"
-            )
-
-        return cls._config_registry[name]
-
-
-class AutoDataLoader:
-    """Factory class for instantiating data loaders by name."""
-
-    @classmethod
-    def from_name(cls, name: str) -> Type[BaseDataLoader]:
-        """Retrieve a data loader class by its registered name.
-
-        Args:
-            name: The registry name of the data loader.
-
-        Returns:
-            The registered data loader class.
-
-        Raises:
-            ValueError: If no data loader is registered under the given name.
-        """
-        return DataLoaderRegistry.get_processor(name)
+        return cls._configs.get(name)

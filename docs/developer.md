@@ -12,7 +12,7 @@ For a user-facing overview of the pipeline and architecture, see
 Clone the repository, create a virtual environment and install all dependencies including dev tools:
 
 ```bash
-git clone git@github.com:EPFLiGHT/MMIRAGE.git
+git clone git@github.com:LiGHTers-playground/MMIRAGE.git
 cd MMIRAGE
 python -m venv .venv
 source .venv/bin/activate
@@ -55,19 +55,20 @@ pytest tests/test_integration_batch_pipeline.py -v
 
 The test suite does **not** require a GPU or a live provider API key — heavy dependencies are monkeypatched in integration tests.
 
-### Shell-based smoke tests
+### SLURM smoke runs
 
-Two shell scripts run end-to-end pipeline smoke tests using mock data:
+Two example sbatch scripts run the mock configs end to end on a cluster:
 
 ```bash
 # Text-only pipeline
-bash tests/test_mock_data.sh
+MMIRAGE_ACCOUNT=<account> sbatch -A <account> examples/slurm/mock_data.sh
 
 # Vision pipeline
-bash tests/test_mock_vision.sh
+MMIRAGE_ACCOUNT=<account> sbatch -A <account> examples/slurm/mock_vision.sh
 ```
 
-These tests require a functional GPU environment and a working SGLang install (i.e. the `gpu` extra).
+Set `MMIRAGE_RESERVATION` to run in a reservation.
+These runs require a functional GPU environment and a working SGLang install (i.e. the `gpu` extra).
 
 ---
 
@@ -103,7 +104,7 @@ pyright also runs in CI on every pull request. Known type errors are silenced li
 - **`config/`** — Pure dataclasses, minimal imports. No heavy ML libraries allowed.
 - **`core/`** — Implementation. Heavy imports (torch, sglang) are allowed but must stay inside the module, not at the top of `config.py`.
 - **`cli_utils/`** — Thin helpers used by the CLI only.
-- **Registries** — New loaders/processors must self-register using `@DataLoaderRegistry.register` or `@ProcessorRegistry.register` at module import time.
+- **Registries** — New loaders/processors must self-register using `@DataLoaderRegistry.register` or `@ProcessorRegistry.register` at module import time. All registries are built on `mmirage.registry.Registry`: registering a different object under a taken name is an error, and an unknown name lists the available ones.
 
 ---
 
@@ -112,7 +113,7 @@ pyright also runs in CI on every pull request. Known type errors are silenced li
 1. Create a file under `src/mmirage/core/loader/`.
 2. Define a `@dataclass` config inheriting from `BaseDataLoaderConfig` with `type = "your_type"`.
 3. Implement `BaseDataLoader` and decorate the class with `@DataLoaderRegistry.register("your_type", YourConfig)`.
-4. Import the new module in `src/mmirage/config/utils.py` under the "Register built-in processors/loaders" comment.
+4. Import the new module in `src/mmirage/config/load.py` under the "Register built-in processors/loaders" comment.
 
 Example skeleton:
 
@@ -143,8 +144,18 @@ class MyLoader(BaseDataLoader[MyLoaderConfig]):
 
 1. Create a directory under `src/mmirage/core/process/processors/yourname/`.
 2. Define a config dataclass inheriting from `BaseProcessorConfig` and an `OutputVar` subclass.
-3. Implement `BaseProcessor` and register with `@ProcessorRegistry.register("yourname")`.
-4. Import the config module in `src/mmirage/config/utils.py`.
+3. Implement `BaseProcessor` and register with `@ProcessorRegistry.register("yourname", YourConfig, YourOutputVar)`. In the config module, also call `ProcessorRegistry.register_types("yourname", YourConfig, YourOutputVar)`, so that loading a YAML never imports the implementation.
+4. Import the config module in `src/mmirage/config/load.py`.
+
+A processor is built as `YourProcessor(config, context)`. `context` is a `ProcessorContext` shared by every processor of the worker: `shard_id`, a short `run_id` for naming the files of one run, and `export_prompts_path` (the `--export-prompts` value). Only `batch_process_sample` is required; override the optional hooks you need:
+
+| Method | Called |
+|---|---|
+| `begin_split(dataset_idx, split)` | Before the rows of each dataset split are mapped |
+| `begin_batch(source_indices)` | Before each `batch_process_sample`, with the rows' positions in the split |
+| `finalize()` | After each dataset, to flush buffered work |
+| `metrics()` | At the end of the shard: return a `ProcessorMetrics` (tokens in and out, load seconds) |
+| `shutdown()` | Once, when the shard ends or fails |
 
 ---
 
@@ -183,9 +194,9 @@ sphinx-build -b html -j auto . _build/html --keep-going
 |---|---|---|
 | `HF_TOKEN` | HuggingFace hub | Access token for gated/private models |
 | `HF_HOME` | HuggingFace hub | Local cache directory |
-| `SLURM_ARRAY_TASK_ID` | `mmirage.shard_process` | Shard id when `--shard-id` is not given |
+| `SLURM_ARRAY_TASK_ID` | `mmirage.runtime.shard_worker` | Shard id when `--shard-id` is not given |
 | `SLURM_GPUS_ON_NODE` | `SGLangServerArgs` | Auto-populates `tp_size` when not set |
-| `MMIRAGE_COLLECT_STATS` | `shard_process` | Set to `1` to enable GPU/throughput benchmarking |
+| `MMIRAGE_COLLECT_STATS` | `mmirage.runtime.shard_worker` | Set to `1` to enable GPU/throughput benchmarking |
 | `PYTHONPATH` | SLURM scripts | Injected by the generated sbatch script to point at `src/` |
 
 ---
@@ -223,7 +234,6 @@ The `submit` command prints the sbatch script to logs at DEBUG level. Use `--log
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ImportError: No module named 'sglang'` | GPU extra not installed | `pip install -e ".[gpu]"` |
-| `Only shard 0 runs locally` | Local mode runs `loading_params.shard_id`, which defaults to `0` | Run `mmirage run --shard-id N` to pick a shard |
 | `FileNotFoundError` for EDF env | `edf_env` path does not exist | Remove `edf_env` from config or fix the path |
 
 ---

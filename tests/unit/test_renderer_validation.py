@@ -5,11 +5,11 @@ import sys
 
 import pytest
 
-from mmirage import shard_process
-from mmirage.config.config import ProcessingParams
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import ProcessingParams
 from mmirage.core.process.variables import InputVar
 from mmirage.core.writer.renderer import TemplateRenderer
+from mmirage.runtime import shard_worker as shard_process
 
 
 def test_typo_variable_reported():
@@ -93,7 +93,9 @@ def test_shard_fails_before_writing_state_on_schema_typo(tmp_path, monkeypatch):
     # Rejected at config load: not recorded as a shard failure, so not retried.
     config = _write_config(tmp_path)
     monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
-    monkeypatch.setattr(sys, "argv", ["mmirage.shard_process", "--config", str(config)])
+    monkeypatch.setattr(
+        sys, "argv", ["mmirage.runtime.shard_worker", "--config", str(config)]
+    )
 
     with pytest.raises(ValueError, match="custom_reslut"):
         shard_process.main()

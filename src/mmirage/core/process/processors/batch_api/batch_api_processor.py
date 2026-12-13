@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import logging
 import os
-import uuid
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple, override
+from typing import Any, Dict, List, Optional, override
 
 import jinja2
-from PIL import Image
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core import templating
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorRegistry,
+)
 from mmirage.core.process.batch.orchestrator import BatchSubmissionOrchestrator
 from mmirage.core.process.batch.registry import BatchAdapterRegistry
 from mmirage.core.process.processors.batch_api.config import (
@@ -42,25 +45,25 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
     def __init__(
         self,
         config: BatchApiProcessorConfig,
-        shard_id: int = 0,
-        **kwargs,
+        context: Optional[ProcessorContext] = None,
     ) -> None:
         """Initialize the batch API processor.
 
         Args:
             config: Batch API configuration holding the resolved provider config.
-            shard_id: Shard index for this worker.
+            context: The worker's context; its ``export_prompts_path`` switches
+                to dry-run mode, where requests are written instead of submitted.
         """
-        super().__init__(config, shard_id=shard_id, **kwargs)
+        super().__init__(config, context)
 
         provider_cfg = config.provider_config
         if provider_cfg is None:
             raise ValueError("batch_api processor requires a provider configuration")
 
-        export_prompts_dir = config.export_prompts_dir
+        export_prompts_dir = self.context.export_prompts_path
         if export_prompts_dir is not None and not export_prompts_dir.strip():
             raise ValueError(
-                "export_prompts_dir is set but empty; give it a path or leave it unset"
+                "export_prompts_path is set but empty; give it a path or leave it unset"
             )
         if export_prompts_dir is None and not provider_cfg.metadata_output_path.strip():
             raise ValueError(
@@ -86,7 +89,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
         self._split = ""
         self._batch_source_indices: Optional[List[int]] = None
         self._rows_seen: Dict[str, int] = {}
-        run_id = uuid.uuid4().hex[:6]
+        run_id = self.context.run_id
         export_prompts_path = self._resolve_export_prompts_path(
             export_prompts_dir,
             run_id,
@@ -107,6 +110,8 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             ),
             export_prompts_path=export_prompts_path,
             shard_id=self.shard_id,
+            processor_name=config.name,
+            run_id=run_id,
             export_batch_prefix="text-",
         )
         self._multimodal_orchestrator = BatchSubmissionOrchestrator(
@@ -122,6 +127,8 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             ),
             export_prompts_path=export_prompts_path,
             shard_id=self.shard_id,
+            processor_name=config.name,
+            run_id=run_id,
             export_batch_prefix="multimodal-",
         )
 
@@ -163,31 +170,6 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             f"{output_name}-{modality}-s{self.shard_id}-{self._batch_request_counter}"
         )
 
-    def get_load_time(self) -> float:
-        """Return 0: no model is loaded in batch submission mode."""
-        return 0.0
-
-    def get_token_counts(self) -> TokenCounts:
-        """Return zero counts: no generation happens at submission time.
-
-        Provider usage is reported with the batch results, so it is read by the
-        receiver (``mmirage.core.process.batch.collector``) instead.
-        """
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
-    def build_multimodal_prompt(
-        self, prompt_template: str, var_env: VariableEnvironment
-    ) -> Tuple[str, List[Image.Image | str]]:
-        """Build a prompt and extract its images.
-
-        Returns:
-            (formatted_prompt, images)
-        """
-        jinja_template = jinja2.Template(prompt_template)
-        base_prompt = jinja_template.render(**var_env.to_dict())
-
-        return base_prompt, var_env.get_images()
-
     @override
     def begin_split(self, dataset_idx: int, split: str) -> None:
         """Record the dataset split whose rows the next batches belong to."""
@@ -223,18 +205,28 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
         text_only_indices: List[int] = []
         multimodal_indices: List[int] = []
         index_to_custom_id: Dict[int, str] = {}
+        # A row whose prompt cannot be rendered is not submitted.
+        prompts: Dict[int, str] = {}
+        failed: Dict[int, VariableEnvironment] = {}
+        template = templating.compile(output_var.prompt)
         for i in range(nb_samples):
+            try:
+                prompts[i] = template.render(**batch[i].to_dict())
+            except jinja2.TemplateError as exc:
+                failed[i] = batch[i].with_error(
+                    output_var.name, f"prompt: {exc}", type(exc).__name__
+                )
+                continue
             if batch[i].has_images():
                 multimodal_indices.append(i)
             else:
                 text_only_indices.append(i)
 
         if text_only_indices:
-            jinja_template = jinja2.Template(output_var.prompt)
             requests: List[Dict[str, Any]] = []
             source_indices: List[int] = []
             for global_i in text_only_indices:
-                base_prompt = jinja_template.render(**batch[global_i].to_dict())
+                base_prompt = prompts[global_i]
                 payload: Dict[str, Any] = {
                     "messages": [
                         {
@@ -272,9 +264,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             requests = []
             source_indices = []
             for global_i in multimodal_indices:
-                base_prompt, images = self.build_multimodal_prompt(
-                    output_var.prompt, batch[global_i]
-                )
+                base_prompt, images = prompts[global_i], batch[global_i].get_images()
                 content: List[Dict[str, Any]] = [{"type": "text", "text": base_prompt}]
 
                 for image_ref in images:
@@ -321,6 +311,9 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
 
         placeholders: List[VariableEnvironment] = []
         for i in range(nb_samples):
+            if i in failed:
+                placeholders.append(failed[i])
+                continue
             unique_id = index_to_custom_id[i]
             placeholder = f"__BATCH_SUBMITTED__:{unique_id}"
             placeholders.append(batch[i].with_variable(output_var.name, placeholder))

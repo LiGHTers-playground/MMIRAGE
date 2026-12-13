@@ -6,11 +6,16 @@ from types import SimpleNamespace
 import pytest
 
 from mmirage import cli
-from mmirage.cli_utils.slurm import build_sbatch_script
-from mmirage.config.loading import LoadingParams
-from mmirage.config.utils import load_mmirage_config
-from mmirage.shard_process import resolve_shard_id
-from mmirage.shard_utils import _mark_running, read_status
+from mmirage.cli_utils.slurm import (
+    build_sbatch_script,
+)
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import LoadingParams
+from mmirage.runtime.shard_worker import resolve_shard_id
+from mmirage.runtime.state import (
+    mark_running,
+    read_status,
+)
 
 
 def _params(shard_id=0, num_shards=4):
@@ -55,13 +60,7 @@ def test_no_source_at_all_is_rejected(monkeypatch):
 
 
 def test_run_local_passes_the_shard_id_explicitly(monkeypatch):
-    # A literal shard_id: 0 in the YAML must not override the requested shard.
-    monkeypatch.setattr(
-        cli,
-        "load_mmirage_config",
-        lambda path: SimpleNamespace(loading_params=_params(shard_id=0)),
-    )
-    monkeypatch.setattr(cli, "get_sglang_server_config", lambda cfg: None)
+    # The shard id goes on the command line, never through the environment.
     calls = []
 
     def fake_run(command, env, check):
@@ -88,7 +87,7 @@ def _slurm_cfg(project_root):
 def test_sbatch_script_runs_the_installed_module(tmp_path):
     script = build_sbatch_script(_slurm_cfg(tmp_path), "/abs/config.yaml")
 
-    assert "-m mmirage.shard_process" in script
+    assert "-m mmirage.runtime.shard_worker" in script
     assert '--shard-id "$SLURM_ARRAY_TASK_ID"' in script
     assert "SHARD_PROCESS" not in script
     assert "shard_process.py" not in script
@@ -106,6 +105,6 @@ def test_sbatch_script_uses_the_sources_of_a_checkout(tmp_path):
 
 
 def test_status_records_where_the_shard_id_came_from(tmp_path):
-    _mark_running(str(tmp_path), 1, [], shard_id_source="--shard-id")
+    mark_running(str(tmp_path), 1, [], shard_id_source="--shard-id")
 
     assert read_status(str(tmp_path)).shard_id_source == "--shard-id"
