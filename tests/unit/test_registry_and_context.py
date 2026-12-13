@@ -86,7 +86,9 @@ def test_default_context_has_a_run_id_and_no_export():
     processor = FakeLenProcessor(FakeConfig())
     assert processor.shard_id == 0
     assert processor.context.export_prompts_path is None
-    assert len(processor.context.run_id) == 6
+    assert len(processor.context.run_id) == 16
+    assert int(processor.context.run_id, 16) >= 0
+    assert processor.context.run_id != ProcessorContext().run_id
 
 
 class _CountingProcessor(BaseProcessor):

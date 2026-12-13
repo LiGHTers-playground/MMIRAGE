@@ -57,7 +57,7 @@ During loading:
 
 - `${ENV_VAR}` references in string values are expanded from the process environment.
 - The raw dict is validated and cast to typed dataclasses via `dacite`.
-- The shard worker (`mmirage.shard_process`) takes its shard id from
+- The shard worker (`mmirage.runtime.shard_worker`) takes its shard id from
   `--shard-id`, then the `SLURM_ARRAY_TASK_ID` environment variable, then
   `loading_params.shard_id`; with none of them, it stops with an error.
 - `num_shards >= 1`, `0 <= shard_id < num_shards` and `batch_size >= 1` are
@@ -209,7 +209,7 @@ After all shards have been submitted and finished and if `retry` is set to `true
 1. Reads every `status.json` file.
 2. Resubmits any failed shard (up to `max_retries` attempts).
 3. Once all shards succeed (or the retry budget is exhausted), optionally
-   runs `merge_shards` to combine all `shard_<id>/` directories into a
+   runs `mmirage.runtime.merge` to combine all `shard_<id>/` directories into a
    single dataset at `<output_dir>/merged/`.
 
 On SLURM, the orchestrator polls `squeue` to detect when the job has left the queue before

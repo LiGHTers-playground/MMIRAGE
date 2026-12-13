@@ -116,16 +116,36 @@ class MMIRAGEMapper:
         batch_environment = VariableEnvironment.from_batch_input_variables(
             batch, self.input_vars, image_base_path
         )
-        positions = list(range(len(batch_environment)))
         # Batches of a split arrive in order, so this batch starts after the
         # rows already seen: batch_start + position is the row's split position.
         batch_start = self._rows_in_split
         self._rows_in_split += len(batch_environment)
+        rows = [batch_start + p for p in range(len(batch_environment))]
+        return self.rewrite_envs(batch_environment, rows)
+
+    def rewrite_envs(
+        self,
+        batch_environment: List[VariableEnvironment],
+        rows: List[int],
+        count_errors: bool = True,
+    ) -> Tuple[List[VariableEnvironment], List[int]]:
+        """Compute the output variables of rows whose environments are built.
+
+        Args:
+            batch_environment: One environment per row.
+            rows: The split position of each row, which batch requests record.
+            count_errors: Whether rows already in error count as new errors;
+                False for rows saved between rounds, counted when they failed.
+
+        Returns:
+            Like ``rewrite_batch``.
+        """
+        positions = list(range(len(batch_environment)))
         # Rows in error, kept aside with their position so later steps never
         # compute anything from a bad value; returned with keep_null.
         set_aside: List[Tuple[int, VariableEnvironment]] = []
         batch_environment, positions = self._set_aside_errors(
-            batch_environment, positions, set_aside
+            batch_environment, positions, set_aside, count=count_errors
         )
 
         for idx, output_var in enumerate(self.output_vars):
@@ -158,7 +178,7 @@ class MMIRAGEMapper:
                 )
 
             processor = self.processors[output_var.processor]
-            processor.begin_batch([batch_start + p for p in positions])
+            processor.begin_batch([rows[p] for p in positions])
             batch_environment = processor.batch_process_sample(
                 batch_environment, output_var
             )
@@ -175,6 +195,7 @@ class MMIRAGEMapper:
         envs: List[VariableEnvironment],
         positions: List[int],
         set_aside: List[Tuple[int, VariableEnvironment]],
+        count: bool = True,
     ) -> Tuple[List[VariableEnvironment], List[int]]:
         """Count the rows in error, move them to ``set_aside``, return the others."""
         if not any(env.has_error() for env in envs):
@@ -186,11 +207,12 @@ class MMIRAGEMapper:
                 kept_envs.append(env)
                 kept_positions.append(position)
                 continue
-            self._record_error(env.error)
+            if count:
+                self.record_error(env.error)
             set_aside.append((position, env))
         return kept_envs, kept_positions
 
-    def _record_error(self, error: RowError) -> None:
+    def record_error(self, error: RowError) -> None:
         """Count a failed row, or raise with ``on_row_error: fail``."""
         if self.on_row_error == "fail":
             raise RuntimeError(
@@ -240,7 +262,7 @@ class MMIRAGEMapper:
                         env.get_image_vars(),
                         RowError("output_schema", str(exc), type(exc).__name__),
                     )
-                    self._record_error(cast(RowError, env.error))
+                    self.record_error(cast(RowError, env.error))
                     if self.on_row_error == "drop":
                         continue
                     row = renderer.render_lenient(env)

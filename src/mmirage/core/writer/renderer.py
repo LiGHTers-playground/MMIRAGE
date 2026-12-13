@@ -45,20 +45,16 @@ class TemplateRenderer:
         output_schema: Dictionary defining the structure of output samples.
     """
 
-    def __init__(self, output_schema: Dict[str, Any], strict: bool = True) -> None:
+    def __init__(self, output_schema: Dict[str, Any]) -> None:
         """Initialize the template renderer.
 
         Args:
             output_schema: Dictionary defining the structure of output samples.
                 Values can be strings (Jinja2 templates), lists, or dicts.
-            strict: Undefined values raise (the default) rather than render as
-                "". Lenient rendering is for rows holding batch_api
-                placeholders, which have none of their real fields yet.
         """
         self.output_schema = output_schema
-        self.strict = strict
         for source in _template_strings(output_schema):
-            templating.compile(source, strict)
+            templating.compile(source)
 
     def render(self, env: VariableEnvironment) -> Dict[str, Any]:
         """One output row.
@@ -164,7 +160,7 @@ class TemplateRenderer:
                     if not isinstance(value, (str, int, float, bool)):
                         return value
 
-            template = templating.compile(template_obj, self.strict)
+            template = templating.compile(template_obj)
             return template.render(**context.to_dict())
 
         else:

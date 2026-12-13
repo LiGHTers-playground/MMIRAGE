@@ -111,6 +111,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             export_prompts_path=export_prompts_path,
             shard_id=self.shard_id,
             processor_name=config.name,
+            run_id=run_id,
             export_batch_prefix="text-",
         )
         self._multimodal_orchestrator = BatchSubmissionOrchestrator(
@@ -127,6 +128,7 @@ class BatchApiProcessor(BaseProcessor[BatchApiOutputVar]):
             export_prompts_path=export_prompts_path,
             shard_id=self.shard_id,
             processor_name=config.name,
+            run_id=run_id,
             export_batch_prefix="multimodal-",
         )
 

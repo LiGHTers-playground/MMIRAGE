@@ -30,14 +30,6 @@ def test_a_missing_field_raises_instead_of_rendering_empty():
         renderer.render(VariableEnvironment({"answer": {}, "n": 1}))
 
 
-def test_the_lenient_renderer_keeps_the_old_empty_rendering():
-    renderer = TemplateRenderer(SCHEMA, strict=False)
-    row = renderer.render(
-        VariableEnvironment({"answer": "__BATCH_SUBMITTED__", "n": 1})
-    )
-    assert row == {"q": "", "n": "1"}
-
-
 def _mapper(policy):
     return MMIRAGEMapper(
         processor_configs=[FakeConfig()],
