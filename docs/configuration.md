@@ -248,10 +248,12 @@ submitted before later steps run, and `mmirage merge` reads them back from the
 receipts, so a later filter could not keep its rows out of the merged result.
 The config is rejected at load otherwise.
 
-A row whose predicate raises — a missing value, `None` in a comparison, a
-misspelled attribute — is dropped and counted in `rows_dropped_by_error`
-rather than `rows_filtered`. A step whose predicate raises on every row it
-sees fails the shard, since that is a wrong predicate, not bad data.
+A row whose predicate raises — for example, `None` in a comparison, a missing
+attribute or key inside a variable, or a type error — is dropped and counted
+in `rows_dropped_by_error` rather than `rows_filtered`. If a declared input's
+source field is missing or null in a row, input extraction fails the shard
+before the predicate runs, as for any other step. A step whose predicate raises
+on every row it sees in a dataset split fails the shard.
 
 To let a model decide, compose an `llm` step with a typed `output_schema` and
 a filter on its verdict:
