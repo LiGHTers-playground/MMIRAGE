@@ -18,9 +18,17 @@ class BaseProcessorConfig:
     Attributes:
         type: Registry key of the processor. Concrete configs narrow this to
             their own literal (e.g. ``Literal["llm"] = "llm"``).
+        name: Name outputs use to pick this processor (their ``processor``
+            field). Defaults to ``type``, so it only needs setting when a
+            config declares two processors of the same type.
     """
 
     type: str
+    name: str = field(default="", kw_only=True)
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            self.name = self.type
 
 
 @dataclass(frozen=True)
@@ -36,7 +44,7 @@ class ProcessorContext:
     """
 
     shard_id: int = 0
-    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:6])
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     export_prompts_path: Optional[str] = None
 
 
@@ -47,6 +55,8 @@ class ProcessorMetrics:
     input_tokens: int = 0
     output_tokens: int = 0
     load_seconds: float = 0.0
+    # Rows a processor filled with its fallback value instead of failing them.
+    rows_fallback: int = 0
 
 
 C = TypeVar("C", bound=OutputVar)

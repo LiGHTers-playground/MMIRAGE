@@ -32,7 +32,7 @@ At the orchestration level, the CLI manages shard dispatch, retry logic, and opt
               └──────────────┬─────────────────────────────┘
                              │  spawns
               ┌──────────────▼─────────────────────────────┐
-              │           shard_process.py                  │
+              │      runtime/shard_worker.py                │
               │  (one process per shard)                    │
               └──┬──────────┬──────────────┬───────────────┘
                  │          │              │
@@ -44,7 +44,7 @@ At the orchestration level, the CLI manages shard dispatch, retry logic, and opt
                  └──────────┴────────────┘
                             │
               ┌─────────────▼─────────────┐
-              │     shard_utils.py        │
+              │  runtime/state, datasets_io│
               │  atomic save + state mgmt │
               └───────────────────────────┘
 ```
@@ -57,23 +57,34 @@ At the orchestration level, the CLI manages shard dispatch, retry logic, and opt
 src/mmirage/
 ├── __init__.py              Public API surface (MMirageConfig, load_mmirage_config …)
 ├── cli.py                   CLI entry point and subcommand handlers
-├── shard_process.py         Single-shard processing script
-├── shard_utils.py           Shard state, atomic saves, GPU polling, benchmarking
-├── merge_shards.py          Post-processing: merge shard_* dirs into one dataset
+├── shard_process.py         Deprecated alias of runtime/shard_worker.py
+├── merge_shards.py          Deprecated alias of runtime/merge.py
 ├── registry.py              Registry: name-to-object registry used by every registry
 │
 ├── config/                  Configuration layer (pure dataclasses, no heavy deps)
-│   ├── config.py            MMirageConfig, ExecutionParams, ProcessingParams
-│   ├── loading.py           LoadingParams, env-var resolution
+│   ├── schema.py            MMirageConfig, ExecutionParams, ProcessingParams, LoadingParams
+│   ├── load.py              load_mmirage_config (YAML, env vars, registries)
 │   ├── batch_provider.py    Provider-neutral BatchProviderConfig
 │   ├── openai_batch.py      OpenAIBatchConfig (extends BatchProviderConfig)
 │   ├── anthropic_batch.py   AnthropicBatchConfig (extends BatchProviderConfig)
-│   └── utils.py             YAML loader, env-var expansion, dacite wiring
+│   └── config.py, loading.py, utils.py   Deprecated aliases of schema.py and load.py
 │
-├── cli_utils/               CLI helpers
-│   ├── runtime.py           Path expansion, file logging, setup_runtime
+├── cli_utils/               CLI only: arguments, printing, exit codes
+│   ├── runtime.py           File logging, setup_runtime
 │   ├── slurm.py             sbatch script generation, job submission, polling
-│   └── status.py            Shard status reads, retry budget, check_failed_shards
+│   └── status.py            Shard status summary, retry budget, check_failed_shards
+│
+├── runtime/                 Running shards; imports core and config, never the CLI
+│   ├── shard_worker.py      One shard: one round of outputs, then a save
+│   ├── state.py             status.json, liveness, reconcile_stale_running
+│   ├── stats.py             ShardStats, GPU poller, aggregate_bench_stats
+│   ├── datasets_io.py       Sharding, row counts, atomic saves
+│   ├── merge.py             Merge shard_* folders into one dataset
+│   ├── rounds.py            Rounds around batch_api waits, saved row state
+│   ├── resume.py            `mmirage merge` for batch_api configs
+│   ├── services.py          Services shared by all shards (SGLang server)
+│   ├── service_job.py       The single-node SLURM job running them
+│   └── paths.py             Project root and path expansion
 │
 └── core/
     ├── loader/              Dataset loading
@@ -130,19 +141,22 @@ src/mmirage/
 
 ### SLURM mode
 
-`launch_pipeline` generates and submits an sbatch array script. Each array task runs `shard_process.py` with `SLURM_ARRAY_TASK_ID` as the shard ID. The orchestrator polls job status via `squeue`, waits for the `settle_time_seconds`, checks `status.json` for each shard, and retries failed shards up to `max_retries`.
+`launch_pipeline` generates and submits an sbatch array script. Each array task runs `python -m mmirage.runtime.shard_worker` with `SLURM_ARRAY_TASK_ID` as the shard ID. The orchestrator polls job status via `squeue`, waits for the `settle_time_seconds`, checks `status.json` for each shard, and retries failed shards up to `max_retries`.
 
 ### Batch API mode (OpenAI, Anthropic)
 
 The `BatchApiProcessor` delegates request submission to the batch orchestrator:
 1. Requests are serialized to JSONL chunks respecting `max_chunk_bytes` / `max_requests_per_chunk`.
 2. Each chunk is uploaded/submitted and a metadata receipt is written.
-3. The mapper writes `__BATCH_SUBMITTED__:<custom_id>` placeholders into the output shards.
-4. Results are later checked/collected via `mmirage.core.process.batch.status_checker` and `mmirage.core.process.batch.collector`.
+3. The round ends at the first output reading a pending result (`mmirage.runtime.rounds`); the shard saves each row's variables and waits in `awaiting_batch`.
+4. `mmirage merge` runs `mmirage.runtime.resume`: it fetches the results through the collector, injects them, runs the next round and writes the shards.
 
 ---
 
 ## Key Design Decisions
+
+### Layers
+`mmirage.core` (loaders, processors, batch, writer) imports neither `mmirage.runtime` nor the CLI; `mmirage.config` imports no processor, adapter or server implementation; `mmirage.runtime` does not import the CLI. `tests/unit/test_layers.py` checks every import statement against these rules.
 
 ### Registry pattern for loaders and processors
 Both `DataLoaderRegistry` and `ProcessorRegistry` use a decorator-based registry. New loaders/processors self-register at import time, keeping the core pipeline agnostic of concrete implementations. Every registry, batch providers included, is a `mmirage.registry.Registry`; built-in processors and batch providers are listed there as `"module:attribute"` and imported on first use, so loading a config imports no heavy library.

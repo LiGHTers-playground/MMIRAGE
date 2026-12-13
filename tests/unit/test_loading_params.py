@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from mmirage import shard_process
-from mmirage.config.loading import LoadingParams
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import LoadingParams
+from mmirage.runtime import shard_worker as shard_process
 
 CONFIG_TEMPLATE = """\
 processors:
@@ -98,7 +98,9 @@ def test_shard_id_resolved_from_env(monkeypatch, config_path):
 
 def test_worker_refuses_unresolved_shard_id(monkeypatch, tmp_path, config_path):
     monkeypatch.delenv("SLURM_ARRAY_TASK_ID", raising=False)
-    monkeypatch.setattr(sys, "argv", ["mmirage.shard_process", "--config", config_path])
+    monkeypatch.setattr(
+        sys, "argv", ["mmirage.runtime.shard_worker", "--config", config_path]
+    )
 
     with pytest.raises(ValueError, match="SLURM_ARRAY_TASK_ID"):
         shard_process.main()
