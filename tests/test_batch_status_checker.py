@@ -114,9 +114,11 @@ def test_status_checker_main_uses_config_and_runs(tmp_path, monkeypatch):
     config_path.write_text("processors: []\n", encoding="utf-8")
 
     cfg = SimpleNamespace(
-        processors=[SimpleNamespace(provider_config=OpenAIBatchConfig())]
+        processors=[
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
+        ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     called = {}
 
@@ -162,9 +164,11 @@ def test_status_checker_main_returns_error_when_metadata_provider_missing_in_con
 
     # Config intentionally only defines openai, not mistral.
     cfg = SimpleNamespace(
-        processors=[SimpleNamespace(provider_config=OpenAIBatchConfig())]
+        processors=[
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
+        ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
         rc = status_checker.main(
@@ -194,9 +198,11 @@ def test_status_checker_main_returns_error_when_api_key_missing(tmp_path, monkey
     config_path.write_text("processors: []\n", encoding="utf-8")
 
     cfg = SimpleNamespace(
-        processors=[SimpleNamespace(provider_config=OpenAIBatchConfig())]
+        processors=[
+            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
+        ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
@@ -230,13 +236,14 @@ def test_status_checker_main_uses_config_metadata_path_when_missing_cli_arg(
     cfg = SimpleNamespace(
         processors=[
             SimpleNamespace(
+                name="openai_proc",
                 provider_config=OpenAIBatchConfig(
                     metadata_output_path=str(metadata_base)
-                )
+                ),
             )
         ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     called = {}
 
@@ -272,13 +279,14 @@ def test_status_checker_main_returns_error_when_config_metadata_paths_missing(
     cfg = SimpleNamespace(
         processors=[
             SimpleNamespace(
+                name="openai_proc",
                 provider_config=OpenAIBatchConfig(
                     metadata_output_path=str(metadata_base)
-                )
+                ),
             )
         ]
     )
-    monkeypatch.setattr("mmirage.config.utils.load_mmirage_config", lambda path: cfg)
+    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
     with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
         rc = status_checker.main(["--config", str(config_path)])

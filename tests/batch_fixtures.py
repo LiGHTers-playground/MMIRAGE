@@ -1,5 +1,6 @@
 """Provider double used by the batch tests, registered by the ``unit_provider`` fixture."""
 
+import uuid
 from dataclasses import dataclass
 
 from mmirage.config.batch_provider import BatchProviderConfig
@@ -35,7 +36,8 @@ class RecordingAdapter(BatchSubmissionAdapter):
 
     def submit_chunk(self, chunk_id, requests, config):
         self.submissions.append({"chunk_id": chunk_id, "requests": list(requests)})
-        return {"id": f"batch-{chunk_id}", "status": "submitted"}
+        # Unique like a provider's ids, even across shards run in one process.
+        return {"id": f"batch-{chunk_id}-{uuid.uuid4().hex[:8]}", "status": "submitted"}
 
     def parse_submission_result(self, raw_result):
         return BatchSubmissionResult(

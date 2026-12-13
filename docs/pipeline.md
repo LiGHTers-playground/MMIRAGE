@@ -57,10 +57,9 @@ During loading:
 
 - `${ENV_VAR}` references in string values are expanded from the process environment.
 - The raw dict is validated and cast to typed dataclasses via `dacite`.
-- `shard_id` set to `"$SLURM_ARRAY_TASK_ID"` is resolved to the integer value
-  of that environment variable at load time. If the variable is unset, the
-  launcher falls back to `0`, but the shard worker (`mmirage.shard_process`)
-  stops with an error instead of silently processing shard 0.
+- The shard worker (`mmirage.runtime.shard_worker`) takes its shard id from
+  `--shard-id`, then the `SLURM_ARRAY_TASK_ID` environment variable, then
+  `loading_params.shard_id`; with none of them, it stops with an error.
 - `num_shards >= 1`, `0 <= shard_id < num_shards` and `batch_size >= 1` are
   checked; invalid values raise an error.
 
@@ -89,8 +88,8 @@ before sharding.
 The combined dataset is split into `num_shards` non-overlapping slices.
 Only the slice corresponding to `shard_id` is processed.
 
-This means if you run `mmirage run` locally with `num_shards: 4`, it processes
-only shard 0 by default (or the shard specified with `--shard-id`).
+In local mode, `mmirage run` processes every shard, one after the other
+(`--shard-id N` processes only shard `N`).
 On SLURM, each array task runs with a different `shard_id`, so all shards are
 processed in parallel.
 
@@ -123,13 +122,19 @@ The processor is the SGLang engine (for local inference) or a provider batch
 API orchestrator (for batch mode).
 
 If `output_type: JSON`, the response is parsed as JSON before storage. A response
-that fails to parse is stored as an empty dict and logged as a warning carrying a
-truncated copy of the raw output; the full text is logged at `DEBUG`.
+that fails to parse is a row error carrying a truncated copy of the raw output
+(the full text is logged at `DEBUG`); the row is then dropped, kept with `null`,
+or fails the shard per [`on_row_error`](configuration.md#processing_paramson_row_error-and-max_row_error_rate).
 
-When the output variable declares typed fields or `min`/`max` bounds, the parsed
-value is validated against the full schema after decoding (missing fields, type
-mismatches, and bound violations). Failures are logged as a warning and the
-parsed value is stored unchanged, nothing is clamped or discarded.
+When the output variable declares `min`/`max` bounds, the parsed value is
+validated against the full schema (missing fields, type mismatches and bound
+violations), and a value that breaks it is a row error too; nothing is clamped.
+Without bounds, the schema only guides generation and the value is not checked.
+
+A failed generation call is a row error for each row of that call, and so is a
+prompt that cannot be rendered for a row. All rows of a batch go to the engine
+in one call; a row's images become one image token each at the start of its
+user message.
 
 A `custom` output skips the prompt step entirely: the row's variables are passed
 as a dictionary to your Python function, running in a separate process pool
@@ -204,7 +209,7 @@ After all shards have been submitted and finished and if `retry` is set to `true
 1. Reads every `status.json` file.
 2. Resubmits any failed shard (up to `max_retries` attempts).
 3. Once all shards succeed (or the retry budget is exhausted), optionally
-   runs `merge_shards` to combine all `shard_<id>/` directories into a
+   runs `mmirage.runtime.merge` to combine all `shard_<id>/` directories into a
    single dataset at `<output_dir>/merged/`.
 
 On SLURM, the orchestrator polls `squeue` to detect when the job has left the queue before
@@ -216,7 +221,7 @@ reading state files.
 
 | Mode | How shards run | Orchestrator |
 |---|---|---|
-| `local` | Runs a single shard locally (defaults to shard 0; select with `--shard-id`) | Python CLI loop |
+| `local` | Runs every shard locally, one after the other (`--shard-id N` runs only shard `N`) | Python CLI loop |
 | `slurm` | sbatch array, one task per shard on dedicated nodes | Polls `squeue` |
 
 ---

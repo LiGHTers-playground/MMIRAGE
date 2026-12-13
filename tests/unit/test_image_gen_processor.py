@@ -161,3 +161,23 @@ def test_parallel_batch_success_sets_output_variable_and_updates_counter(
     assert processor._sample_counter == 2
     assert [env.is_image_var("generated_image") for env in result] == [True, True]
     assert all(isinstance(env.get("generated_image"), Image.Image) for env in result)
+
+
+def test_a_sample_that_fails_alone_becomes_a_row_error(monkeypatch, tmp_path):
+    class FailsOnDog(InMemoryBackend):
+        def generate_one(self, *, prompt, negative_prompt=None, params=None, seed=None):
+            if "dog" in prompt:
+                raise RuntimeError("server returned 500")
+            return super().generate_one(prompt=prompt)
+
+    processor = _processor(monkeypatch, tmp_path, FailsOnDog(fail_batch=True))
+    batch = [
+        VariableEnvironment({"subject": "cat"}),
+        VariableEnvironment({"subject": "dog"}),
+    ]
+
+    cat, dog = processor.batch_process_sample(batch, _output_var())
+
+    assert cat.error is None
+    assert dog.get("generated_image") is None
+    assert str(dog.error) == "generated_image: RuntimeError: server returned 500"

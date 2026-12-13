@@ -22,7 +22,6 @@ loading_params:
       type: loadable
       output_dir: data/benchmark_s1k/output
   num_shards: 1
-  shard_id: "$SLURM_ARRAY_TASK_ID"
   batch_size: 1000
 
 processing_params:

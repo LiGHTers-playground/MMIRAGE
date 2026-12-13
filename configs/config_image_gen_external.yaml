@@ -24,7 +24,6 @@ loading_params:
       type: JSONL
       output_dir: tests/output/image_gen
   num_shards: 4  # set by Slurm array job
-  shard_id: ${SLURM_ARRAY_TASK_ID}       # set by Slurm array job
   batch_size: 64
 
 processing_params:

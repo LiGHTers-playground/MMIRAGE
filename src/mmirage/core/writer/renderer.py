@@ -2,17 +2,36 @@
 
 import logging
 from collections import defaultdict
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set
 
-from jinja2 import Environment, Template, meta
+from jinja2 import TemplateError
 from jinja2.nodes import Name, Output
 from PIL import Image
 
+from mmirage.core import templating
 from mmirage.core.process.variables import VariableEnvironment
 
 logger = logging.getLogger(__name__)
 
-JINJA_ENV = Environment()
+
+def _template_strings(obj: Any) -> List[str]:
+    """Every template string in a nested output_schema value."""
+    if isinstance(obj, dict):
+        return [s for value in obj.values() for s in _template_strings(value)]
+    if isinstance(obj, list):
+        return [s for value in obj for s in _template_strings(value)]
+    return [obj] if isinstance(obj, str) else []
+
+
+@lru_cache(maxsize=None)
+def _single_variable(s: str) -> Optional[str]:
+    """The variable name if ``s`` is exactly ``{{ var }}``, else None."""
+    body = templating.ENV.parse(s).body
+    if len(body) != 1 or not isinstance(body[0], Output) or len(body[0].nodes) != 1:
+        return None
+    expr = body[0].nodes[0]
+    return expr.name if isinstance(expr, Name) else None
 
 
 class TemplateRenderer:
@@ -34,6 +53,29 @@ class TemplateRenderer:
                 Values can be strings (Jinja2 templates), lists, or dicts.
         """
         self.output_schema = output_schema
+        for source in _template_strings(output_schema):
+            templating.compile(source)
+
+    def render(self, env: VariableEnvironment) -> Dict[str, Any]:
+        """One output row.
+
+        Raises:
+            jinja2.TemplateError: If a template reads a value the row lacks.
+        """
+        return {
+            key: self._fill_template_recursive(template_obj, env)
+            for key, template_obj in self.output_schema.items()
+        }
+
+    def render_lenient(self, env: VariableEnvironment) -> Dict[str, Any]:
+        """One output row, with None for each key that cannot be rendered."""
+        row: Dict[str, Any] = {}
+        for key, template_obj in self.output_schema.items():
+            try:
+                row[key] = self._fill_template_recursive(template_obj, env)
+            except TemplateError:
+                row[key] = None
+        return row
 
     def batch_render(self, batch: List[VariableEnvironment]) -> Dict[str, List[Any]]:
         """Render a batch of variable environments.
@@ -46,10 +88,8 @@ class TemplateRenderer:
         """
         rendered_batch = defaultdict(list)
         for env in batch:
-            for key, template_obj in self.output_schema.items():
-                rendered_batch[key].append(
-                    self._fill_template_recursive(template_obj, env)
-                )
+            for key, value in self.render(env).items():
+                rendered_batch[key].append(value)
 
         return rendered_batch
 
@@ -70,36 +110,14 @@ class TemplateRenderer:
             if isinstance(obj, list):
                 return set().union(*map(collect, obj))
             if isinstance(obj, str):
-                return meta.find_undeclared_variables(JINJA_ENV.parse(obj))
+                return set(templating.undeclared_names(obj))
             return set()
 
         return collect(self.output_schema) - available
 
     def is_single_variable_template(self, s: str) -> Optional[str]:
-        """Check if a string is a simple single-variable template.
-
-        Args:
-            s: String to check.
-
-        Returns:
-            The variable name if s is exactly '{{ var }}', otherwise None.
-        """
-        ast = JINJA_ENV.parse(s)
-
-        if len(ast.body) != 1:
-            return None
-
-        node = ast.body[0]
-
-        if not isinstance(node, Output) or len(node.nodes) != 1:
-            return None
-
-        expr = node.nodes[0]
-
-        if isinstance(expr, Name):
-            return expr.name
-
-        return None
+        """The variable name if ``s`` is exactly ``{{ var }}``, else None."""
+        return _single_variable(s)
 
     def _fill_template_recursive(
         self, template_obj: Any, context: VariableEnvironment
@@ -131,6 +149,9 @@ class TemplateRenderer:
             var_name = self.is_single_variable_template(template_obj)
             if var_name is not None:
                 value = context.get(var_name)
+                # A failed output kept with keep_null stays null, not "None".
+                if value is None and context.has_error():
+                    return None
                 if value is not None:
                     # Preserve PIL Images and other non-string objects
                     if isinstance(value, Image.Image):
@@ -139,8 +160,7 @@ class TemplateRenderer:
                     if not isinstance(value, (str, int, float, bool)):
                         return value
 
-            # Normal Jinja2 template rendering
-            template = Template(template_obj)
+            template = templating.compile(template_obj)
             return template.render(**context.to_dict())
 
         else:
