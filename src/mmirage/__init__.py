@@ -8,9 +8,8 @@ from __future__ import annotations
 
 __version__ = "0.1.4"
 
-from mmirage.config.config import MMirageConfig, ProcessingParams
-from mmirage.config.loading import LoadingParams
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import LoadingParams, MMirageConfig, ProcessingParams
 
 # Keep in step with requires-python in pyproject.toml.
 REQUIRES_PYTHON = (3, 12)

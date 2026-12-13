@@ -13,7 +13,7 @@ from mmirage.core.process.batch.metadata_utils import BatchMetadataRecord, confi
 from mmirage.core.process.batch.registry import PROVIDER_CONFIGS
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 
 class BatchProviderConfigRegistry:

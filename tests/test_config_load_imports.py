@@ -24,7 +24,7 @@ PROBE = """
 import json
 import sys
 
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
 
 load_mmirage_config(sys.argv[1])
 print(json.dumps([name for name in {heavy!r} if name in sys.modules]))

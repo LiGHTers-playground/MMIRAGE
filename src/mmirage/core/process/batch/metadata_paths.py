@@ -6,7 +6,7 @@ import glob
 from typing import TYPE_CHECKING, List, Optional
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 _METADATA_SUFFIXES = ("text", "multimodal")
 

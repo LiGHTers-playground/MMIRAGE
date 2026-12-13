@@ -9,9 +9,8 @@ import yaml
 
 from mmirage import cli
 from mmirage.cli_utils import slurm
-from mmirage.config.config import ExecutionParams
-from mmirage.config.loading import LoadingParams
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.config.schema import ExecutionParams, LoadingParams
 from mmirage.core.process.processors.custom.config import CustomOutputVar
 from mmirage.runtime.services import (
     collect_services,
