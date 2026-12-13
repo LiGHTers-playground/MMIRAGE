@@ -6,10 +6,12 @@ import abc
 import os
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, ClassVar, Dict, List, Literal, Optional
+from typing import Any, ClassVar, Dict, List, Literal, Optional, Set
 
 import jmespath
 from PIL import Image
+
+from mmirage.core.templating import undeclared_names
 
 # Cache compiled JMESPath expressions to avoid recompilation across samples.
 _JMESPATH_CACHE: Dict[str, jmespath.parser.ParsedResult] = dict()
@@ -91,6 +93,25 @@ class OutputVar(BaseVar):
     @abc.abstractmethod
     def is_computable(self, vars: List[BaseVar]) -> bool:
         raise NotImplementedError()
+
+
+@dataclass
+class TemplatedOutputVar(OutputVar):
+    """An output computed from Jinja templates over the row's variables.
+
+    Attributes:
+        prompt: The template the processor renders for each row.
+    """
+
+    prompt: str = ""
+
+    def referenced_names(self) -> Set[str]:
+        """Names of the row variables its templates read."""
+        return set(undeclared_names(self.prompt))
+
+    def is_computable(self, vars: List[BaseVar]) -> bool:
+        """Whether every variable its templates read is in ``vars``."""
+        return not self.referenced_names() - {v.name for v in vars}
 
 
 def _to_abs_path(path: str) -> str:

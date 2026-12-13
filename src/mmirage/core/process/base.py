@@ -44,7 +44,7 @@ class ProcessorContext:
     """
 
     shard_id: int = 0
-    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:6])
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     export_prompts_path: Optional[str] = None
 
 

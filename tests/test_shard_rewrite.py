@@ -1,4 +1,4 @@
-"""Real ``Dataset.map`` through ``_map_split`` with a filter step."""
+"""Real ``Dataset.map`` through ``map_split`` with a filter step."""
 
 import pytest
 from datasets import ClassLabel, Dataset, DatasetDict, Features, Image, Value
@@ -9,7 +9,7 @@ from mmirage.core.process.mapper import MMIRAGEMapper
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import InputVar
 from mmirage.core.writer.renderer import TemplateRenderer
-from mmirage.shard_process import _map_split, rewrite_batch
+from mmirage.runtime.shard_worker import map_split, rewrite_batch
 
 OUTPUT_SCHEMA = {"source": "{{ text }}", "score": "{{ score }}"}
 TEXTS = ["long text", "no", "also long", "x"]
@@ -24,7 +24,7 @@ def _mapper(predicate: str = "score > 3") -> MMIRAGEMapper:
 
 
 def _run(split_ds: Dataset, remove_columns: bool, batch_size: int = 500) -> Dataset:
-    return _map_split(
+    return map_split(
         split_ds,
         mapper=_mapper(),
         renderer=TemplateRenderer(OUTPUT_SCHEMA),
@@ -111,7 +111,7 @@ def test_dataset_dict_selects_the_right_rows_per_split():
     renderer = TemplateRenderer(OUTPUT_SCHEMA)
     out = DatasetDict(
         {
-            split: _map_split(
+            split: map_split(
                 split_ds,
                 mapper=mapper,
                 renderer=renderer,
@@ -140,8 +140,8 @@ def test_filter_errors_are_checked_per_split():
     )
     renderer = TemplateRenderer({"source": "{{ text }}"})
 
-    def map_split(values):
-        return _map_split(
+    def run(values):
+        return map_split(
             Dataset.from_dict({"text": values}),
             mapper=mapper,
             renderer=renderer,
@@ -151,9 +151,9 @@ def test_filter_errors_are_checked_per_split():
             desc="test",
         )
 
-    assert len(map_split([{"value": 1}, {"value": 2}])) == 2
+    assert len(run([{"value": 1}, {"value": 2}])) == 2
     with pytest.raises(RuntimeError, match="raised on every one of its 1 rows"):
-        map_split([{"other": 1}])
+        run([{"other": 1}])
     assert mapper.rows_seen == {0: 3}
     assert mapper.rows_dropped_by_error == {0: 1}
 
@@ -166,7 +166,7 @@ def test_no_filter_path_is_unchanged():
     )
     renderer = TemplateRenderer(OUTPUT_SCHEMA)
     ds = Dataset.from_dict({"text": TEXTS, "extra": [1, 2, 3, 4]})
-    out = _map_split(
+    out = map_split(
         ds,
         mapper=mapper,
         renderer=renderer,

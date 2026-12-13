@@ -11,8 +11,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import List
 
-from mmirage.cli_utils.runtime import expand_path, get_project_root
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.runtime.paths import expand_path, get_project_root
 from mmirage.runtime.services import collect_services, running_services
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ def main() -> None:
             command = [
                 sys.executable,
                 "-m",
-                "mmirage.shard_process",
+                "mmirage.runtime.shard_worker",
                 "--config",
                 args.config,
                 "--shard-id",

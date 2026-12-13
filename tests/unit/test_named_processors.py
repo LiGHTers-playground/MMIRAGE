@@ -8,7 +8,7 @@ import pytest
 import yaml
 from batch_fixtures import UnitBatchConfig
 
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
 from mmirage.core.process.batch.collector import collect_and_merge
 from mmirage.core.process.batch.metadata_utils import _read_metadata_records
 from mmirage.core.process.batch.provider_resolution import resolve_provider_configs
@@ -178,7 +178,7 @@ def test_two_batch_processors_of_one_provider_are_collected_apart(
     )
     rows = collect_and_merge(records, configs, str(tmp_path / "merged.jsonl"))
 
-    assert {row["output_name"]: row["caption"] for row in rows} == {
+    assert {row["output_name"]: row["generated_text"] for row in rows} == {
         "cheap": "cheap",
         "strong": "strong",
     }

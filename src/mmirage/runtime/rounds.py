@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import pickle
-from typing import List
+from typing import List, Optional
 
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import (
@@ -55,9 +55,12 @@ def pending_outputs(outputs: List[OutputVar], start: int, end: int) -> List[str]
     return [o.name for o in outputs[start:end] if not o.available_at_map_time]
 
 
-def state_dir(output_dir: str, shard_id: int) -> str:
+def state_dir(output_dir: str, shard_id: int, run_id: Optional[str] = None) -> str:
     """Where a dataset's shard saves its rows between rounds."""
-    return os.path.join(output_dir, "state", f"shard_{shard_id}")
+    name = f"shard_{shard_id}"
+    if run_id:
+        name += f".{run_id}"
+    return os.path.join(output_dir, "state", name)
 
 
 def encode(env: VariableEnvironment) -> bytes:
