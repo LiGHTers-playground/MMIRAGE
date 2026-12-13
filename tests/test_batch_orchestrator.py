@@ -3,7 +3,7 @@ import json
 from batch_fixtures import RecordingAdapter, UnitBatchConfig
 
 from mmirage.config.batch_provider import BatchProviderConfig
-from mmirage.core.process.base import ProcessorRegistry
+from mmirage.core.process.base import ProcessorContext, ProcessorRegistry
 from mmirage.core.process.processors.batch_api.config import BatchApiProcessorConfig
 
 
@@ -119,7 +119,9 @@ def test_batch_api_processor_passes_shard_id_to_orchestrators(tmp_path, unit_pro
         ),
     )
 
-    processor = ProcessorRegistry.get_processor("batch_api")(config, shard_id=2)
+    processor = ProcessorRegistry.get_processor("batch_api")(
+        config, ProcessorContext(shard_id=2)
+    )
 
     assert processor._text_orchestrator.shard_id == 2
     assert processor._multimodal_orchestrator.shard_id == 2

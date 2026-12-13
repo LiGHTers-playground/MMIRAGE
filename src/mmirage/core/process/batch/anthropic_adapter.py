@@ -96,7 +96,7 @@ class AnthropicBatchAdapter(BatchSubmissionAdapter):
         config: BatchProviderConfig,
     ) -> Dict[str, Any]:
         anthropic_config = self._require_anthropic_config(config)
-        client = self._create_client(anthropic_config)
+        client = self._client(anthropic_config)
         batches_client = self._resolve_batches_client(client)
 
         response = batches_client.create(requests=requests)
@@ -128,7 +128,7 @@ class AnthropicBatchAdapter(BatchSubmissionAdapter):
         config: BatchProviderConfig,
     ) -> BatchSubmissionResult:
         anthropic_config = self._require_anthropic_config(config)
-        client = self._create_client(anthropic_config)
+        client = self._client(anthropic_config)
         batches_client = self._resolve_batches_client(client)
         retrieved = batches_client.retrieve(provider_batch_id)
         return self.parse_submission_result(raw_result=retrieved)
@@ -140,7 +140,7 @@ class AnthropicBatchAdapter(BatchSubmissionAdapter):
     ) -> List[Dict[str, Any]]:
         """Download completed Anthropic batch rows and normalize text into ``generated_text``."""
         anthropic_config = self._require_anthropic_config(config)
-        client = self._create_client(anthropic_config)
+        client = self._client(anthropic_config)
         batches_client = self._resolve_batches_client(client)
 
         retrieved = batches_client.retrieve(provider_batch_id)
@@ -354,6 +354,22 @@ class AnthropicBatchAdapter(BatchSubmissionAdapter):
         if isinstance(config, AnthropicBatchConfig):
             return config
         raise TypeError("AnthropicBatchAdapter requires AnthropicBatchConfig")
+
+    def _client(self, config: AnthropicBatchConfig) -> Anthropic:
+        """The SDK client for ``config``, built once and reused by this adapter.
+
+        Rebuilt if the API key or the endpoint settings change.
+        """
+        key = (
+            os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+            config.base_url,
+            config.timeout_seconds,
+        )
+        cached = self.__dict__.get("_cached_client")
+        if cached is None or cached[0] != key:
+            cached = (key, self._create_client(config))
+            self._cached_client = cached
+        return cached[1]
 
     @staticmethod
     def _create_client(config: AnthropicBatchConfig) -> Anthropic:

@@ -14,7 +14,13 @@ from typing import Any, Dict, List, Optional, override
 
 import jinja2
 
-from mmirage.core.process.base import BaseProcessor, ProcessorRegistry, TokenCounts
+from mmirage.core import templating
+from mmirage.core.process.base import (
+    BaseProcessor,
+    ProcessorContext,
+    ProcessorMetrics,
+    ProcessorRegistry,
+)
 from mmirage.core.process.processors.image_gen.backends.base import (
     ImageGenerationBackend,
 )
@@ -54,17 +60,17 @@ def _create_backend(config: ImageGenConfig) -> ImageGenerationBackend:
         client = config.external
         base_url = client.base_url
     elif config.backend == "sglang":
-        from mmirage.core.process.processors.image_gen.sglang_server import (
-            MMIRAGE_SGLANG_BASE_URL,
-        )
+        from mmirage.core.process.services import service_url_env_var
 
         assert config.sglang is not None  # validated in __post_init__
         client = config.sglang
-        base_url = os.environ.get(MMIRAGE_SGLANG_BASE_URL)
+        env_var = service_url_env_var(config.name)
+        base_url = os.environ.get(env_var)
         if not base_url:
             raise RuntimeError(
-                "backend='sglang' requires the MMIRAGE runner to launch the "
-                "shared SGLang server first. No MMIRAGE_SGLANG_BASE_URL was provided."
+                f"backend='sglang' needs the server of processor '{config.name}', "
+                f"which `mmirage run` starts and publishes as {env_var}; it is not set. "
+                "Launch shards with `mmirage run`, not `mmirage.runtime.shard_worker` directly."
             )
     else:
         raise ValueError(f"Unknown image_gen backend={config.backend!r}")
@@ -93,8 +99,10 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
       images through directly (``output_mode="pil"``).
     """
 
-    def __init__(self, config: ImageGenConfig, shard_id: int = 0, **kwargs) -> None:
-        super().__init__(config, shard_id=shard_id, **kwargs)
+    def __init__(
+        self, config: ImageGenConfig, context: Optional[ProcessorContext] = None
+    ) -> None:
+        super().__init__(config, context)
 
         _load_start = time.monotonic()
         self._backend: ImageGenerationBackend = _create_backend(config)
@@ -107,7 +115,7 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         self._file_format = config.file_format.lower()
         os.makedirs(self._output_dir, exist_ok=True)
 
-        self._shard_id = shard_id
+        self._shard_id = self.shard_id
         # Counts the total number of samples processed by this instance.
         # Used to derive shard-local sample indices for filenames and seeds.
         self._sample_counter = 0
@@ -281,7 +289,7 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         filename_template: jinja2.Template,
         batch_offset: int,
     ) -> List[VariableEnvironment]:
-        """Generate samples one-by-one, tolerating per-sample failures."""
+        """Generate samples one by one; a failed sample becomes a row error."""
         updated: List[VariableEnvironment] = []
         params = self._build_params(output_var)
 
@@ -314,13 +322,15 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
                     value = self._save_image(image, filename)
                 updated.append(env.with_variable(output_var.name, value, is_image=True))
             except _RECOVERABLE_IMAGE_GEN_ERRORS as exc:
-                logger.error(
+                logger.debug(
                     "Image generation failed for output '%s' at sample %d: %s",
                     output_var.name,
                     sample_index,
                     exc,
                 )
-                updated.append(env.with_variable(output_var.name, None, is_image=True))
+                updated.append(
+                    env.with_error(output_var.name, str(exc), type(exc).__name__)
+                )
 
         return updated
 
@@ -411,13 +421,13 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         self, batch: List[VariableEnvironment], output_var: ImageGenOutputVar
     ) -> List[VariableEnvironment]:
         """Generate images for each sample in the batch."""
-        prompt_template = jinja2.Template(output_var.prompt)
+        prompt_template = templating.compile(output_var.prompt)
         negative_prompt_template = (
-            jinja2.Template(output_var.negative_prompt)
+            templating.compile(output_var.negative_prompt)
             if output_var.negative_prompt
             else None
         )
-        filename_template = jinja2.Template(output_var.filename_template)
+        filename_template = templating.compile(output_var.filename_template)
 
         if self._parallel_inference and len(batch) > 1:
             return self._batch_process_parallel(
@@ -437,20 +447,10 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
             )
 
     @override
-    def get_token_counts(self) -> TokenCounts:
-        """Return token counts for this processor.
+    def metrics(self) -> ProcessorMetrics:
+        """Seconds spent setting up the image backend."""
+        return ProcessorMetrics(load_seconds=self._model_load_seconds)
 
-        Image generation does not produce LLM token accounting, so this
-        processor always reports zero tokens.
-        """
-        return TokenCounts(input_tokens=0, output_tokens=0)
-
-    @override
-    def get_load_time(self) -> float:
-        """Return the time spent initializing the image generation backend."""
-        return self._model_load_seconds
-
-    @override
     def shutdown(self) -> None:
         """Release backend resources (GPU memory, HTTP connections, …)."""
         self._backend.shutdown()

@@ -13,7 +13,7 @@ COLOR_CYAN='\033[36m'
 COLOR_WHITE='\033[37m'
 
 # Find the file containing the MMIRAGE repository, to do so
-# (1) Check if this folder is a git folder containing remote with string *EPFLiGHT/MMIRAGE*
+# (1) Check if this folder is a git folder whose origin is EPFLiGHT/MMIRAGE or LiGHTers-playground/MMIRAGE
 # (2) Check if subdirectory (depth = 1) does in case of failure
 # If both fail, fail the script
 MMIRAGE_PATH=""
@@ -21,7 +21,7 @@ MMIRAGE_PATH=""
 check_mmirage_folder() {
     if [ -d "$1" ] && [ -d "$1/.git" ]; then
         REMOTE_NAME=$($GIT_EXEC -C $1 remote get-url origin)
-        if [[ "$REMOTE_NAME" =~ "EPFLiGHT/MMIRAGE" ]]; then
+        if [[ "$REMOTE_NAME" =~ (EPFLiGHT|LiGHTers-playground)/MMIRAGE ]]; then
             return 0
         else
             return 1

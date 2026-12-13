@@ -35,7 +35,7 @@ def test_loader_returning_none_raises(monkeypatch):
         def from_config(self, ds_config):
             return None
 
-    monkeypatch.setitem(DataLoaderRegistry._registry, "none_loader", NoneLoader)
+    monkeypatch.setitem(DataLoaderRegistry._loaders._items, "none_loader", NoneLoader)
 
     with pytest.raises(RuntimeError, match="index 0"):
         load_datasets_from_configs(
@@ -48,7 +48,7 @@ def test_loader_constructor_error_has_dataset_context(monkeypatch):
         def __init__(self):
             raise ValueError("constructor failed")
 
-    monkeypatch.setitem(DataLoaderRegistry._registry, "broken", BrokenLoader)
+    monkeypatch.setitem(DataLoaderRegistry._loaders._items, "broken", BrokenLoader)
     config = JSONLDataConfig(type="broken", output_dir="out", path="input.jsonl")
     with pytest.raises(RuntimeError, match="index 0") as exc_info:
         load_datasets_from_configs([config])
