@@ -23,6 +23,39 @@ vision-language inference and `image_gen` for image generation. The fields below
 describe `llm` and `batch_api`; see [Image Generation](image_generation.md) for the complete
 `image_gen` processor and output reference.
 
+Every processor has a `name`, which defaults to its `type`. Outputs pick their
+processor by name (`outputs[*].processor`, which also defaults to the output's
+`type`), so two processors of the same type, e.g. a cheap and a strong
+`batch_api` model, need distinct names:
+
+```yaml
+processors:
+  - type: batch_api
+    name: cheap
+    provider: openai
+    model: gpt-4o-mini
+    metadata_output_path: /path/to/cheap_metadata.jsonl
+  - type: batch_api
+    name: strong
+    provider: openai
+    model: gpt-4o
+    metadata_output_path: /path/to/strong_metadata.jsonl
+
+processing_params:
+  outputs:
+    - name: draft
+      type: batch_api
+      processor: cheap
+      prompt: "..."
+    - name: review
+      type: batch_api
+      processor: strong
+      prompt: "..."
+```
+
+The config is rejected at load when two processors share a name, or when an
+output names a processor that is not declared or has another type.
+
 ```yaml
 processors:
   - type: llm
@@ -213,7 +246,8 @@ processing_params:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | — | Variable name made available in `output_schema` templates |
-| `type` | `str` | — | Processor type — must match a processor declared in `processors` (`llm`, `batch_api`, `image_gen` or `custom`) — or `filter` (see below) |
+| `type` | `str` | — | Processor type (`llm`, `batch_api`, `image_gen` or `custom`), or `filter` (see below) |
+| `processor` | `str` | the output's `type` | Name of the processor that computes this output; it must be declared in `processors` with the same `type`. Not used by `filter` steps |
 | `output_type` | `str` | `plain` | `"plain"` (raw text) or `"JSON"` (structured object) |
 | `prompt` | `str` | — | Jinja2 template for the LLM prompt |
 | `output_schema` | `list[str]` or `dict` | `[]` | Fields the model must produce when `output_type: JSON` (see below) |
@@ -242,17 +276,19 @@ step. Filters apply, so use `foo | length > 0` rather than `foo.len`. The
 `{{ score > 0.5 }}` form is accepted too, but YAML reads a bare `{{` as a
 mapping, so it must be quoted: `predicate: "{{ score > 0.5 }}"`.
 
-A filter step must come before any `batch_api` output: batch requests are
-submitted before later steps run, and `mmirage merge` reads them back from the
-receipts, so a later filter could not keep its rows out of the merged result.
-The config is rejected at load otherwise.
+A filter step may read a `batch_api` output: it then runs in `mmirage merge`,
+once the results are in (see [Batch API](batch_api.md)). Rows it drops are left
+out of the shard; their requests were already submitted, so put a filter that
+does not need the results before the `batch_api` output to avoid paying for
+them.
 
 A row whose predicate raises — for example, `None` in a comparison, a missing
 attribute or key inside a variable, or a type error — is dropped and counted
 in `rows_dropped_by_error` rather than `rows_filtered`. If a declared input's
-source field is missing or null in a row, input extraction fails the shard
-before the predicate runs, as for any other step. A step whose predicate raises
-on every row it sees in a dataset split fails the shard.
+source field is missing or null in a row, that is a row error handled by
+`on_row_error`: drop or keep_null within `max_row_error_rate`, or fail. The
+predicate never sees that row. A step whose predicate raises on every row it
+sees in a dataset split fails the shard.
 
 To let a model decide, compose an `llm` step with a typed `output_schema` and
 a filter on its verdict:
@@ -332,9 +368,44 @@ output needs just `name` and `type` — the value comes from your Python functio
 
 A dictionary describing the structure of each output sample. Values are Jinja2 templates that reference input or output variable names. Nested dicts and lists are supported.
 
+Templates, here and in prompts and filenames, are strict: reading a value a row
+does not have, such as `{{ answer.question }}` on an answer without a
+`question`, fails that row instead of rendering an empty string. The failure is
+named `output_schema` (or the output whose prompt failed) and handled per
+`on_row_error`. With `keep_null`, only the keys that cannot be rendered are
+`null`.
+
 ### `processing_params.remove_columns`
 
 If `true`, all original columns are removed from the dataset before writing; only columns defined in `output_schema` are kept. Defaults to `false`.
+
+### `processing_params.on_row_error` and `max_row_error_rate`
+
+A row fails when one of its input keys is missing, an input image cannot be
+found, or a processor cannot compute one of its outputs. A failed row never
+gets an empty value in place of the failed one, and its later outputs are not
+computed.
+
+```yaml
+processing_params:
+  on_row_error: drop        # drop | keep_null | fail
+  max_row_error_rate: 0.01  # share of a shard's rows that may fail
+```
+
+| Value | Effect |
+|---|---|
+| `drop` (default) | The row is left out of the shard, like a row a filter step rejects |
+| `keep_null` | The row is kept in place; the failed output and every later one are `null`, and a `__mmirage_errors__` column says why (`""` for rows that did not fail). Filter steps after the failure do not apply to it |
+| `fail` | The first failed row fails the shard |
+
+With `drop` and `keep_null`, a shard whose failed rows exceed
+`max_row_error_rate` of its input rows fails, with the counts per variable and
+the first errors in its status. Otherwise it succeeds and records
+`rows_errored`, `errors_by_output` and `first_errors` in its stats, which
+`mmirage check` and `mmirage stats` report.
+
+Before this setting existed, a missing input key failed the whole shard. It now
+drops the row; set `on_row_error: fail` to keep the old behaviour.
 
 ---
 

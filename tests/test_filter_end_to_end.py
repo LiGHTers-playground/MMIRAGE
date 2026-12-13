@@ -8,10 +8,12 @@ import pytest
 import yaml
 from datasets import load_from_disk
 
-from mmirage import shard_process
-from mmirage.cli_utils.status import collect_bench_stats
-from mmirage.config.utils import load_mmirage_config
-from mmirage.merge_shards import merge_from_config
+from mmirage.config.load import load_mmirage_config
+from mmirage.runtime import shard_worker as shard_process
+from mmirage.runtime.merge import merge_from_config
+from mmirage.runtime.stats import (
+    aggregate_bench_stats,
+)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOCK_FILTER_CONFIG = os.path.join(REPO_ROOT, "configs", "config_mock_filter.yaml")
@@ -77,7 +79,7 @@ def test_filter_keeps_long_texts_and_drops_the_short_shard(tmp_path, monkeypatch
         assert status["stats"]["rows_dropped_by_error"] == 0
 
     cfg = load_mmirage_config(config_path)
-    aggregate = collect_bench_stats(cfg)["aggregate"]
+    aggregate = aggregate_bench_stats(cfg)["aggregate"]
     assert aggregate["completed_shards"] == 2
     assert aggregate["total_rows_processed"] == 4
     assert aggregate["total_rows_written"] == 2

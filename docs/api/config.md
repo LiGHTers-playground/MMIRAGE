@@ -1,22 +1,22 @@
 # `mmirage.config` — Configuration
 
-## `mmirage.config.config`
+## `mmirage.config.schema`
 
 Main configuration dataclasses for the MMIRAGE pipeline.
 
 ```{eval-rst}
-.. automodule:: mmirage.config.config
+.. automodule:: mmirage.config.schema
    :members:
    :undoc-members:
    :show-inheritance:
 ```
 
-## `mmirage.config.loading`
+## `mmirage.config.schema`
 
 Dataset loading and sharding configuration.
 
 ```{eval-rst}
-.. automodule:: mmirage.config.loading
+.. automodule:: mmirage.config.schema
    :members:
    :undoc-members:
    :show-inheritance:
@@ -55,12 +55,12 @@ Anthropic-specific batch configuration extending {class}`~mmirage.config.batch_p
    :show-inheritance:
 ```
 
-## `mmirage.config.utils`
+## `mmirage.config.load`
 
 YAML parsing helpers and configuration loaders.
 
 ```{eval-rst}
-.. automodule:: mmirage.config.utils
+.. automodule:: mmirage.config.load
    :members:
    :undoc-members:
    :show-inheritance:

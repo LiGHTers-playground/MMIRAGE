@@ -155,7 +155,7 @@ html_theme_options = {
     "footer_icons": [
         {
             "name": "GitHub",
-            "url": "https://github.com/EPFLiGHT/MMIRAGE",
+            "url": "https://github.com/LiGHTers-playground/MMIRAGE",
             "html": """
                 <svg stroke="currentColor" fill="currentColor" stroke-width="0"
                      viewBox="0 0 16 16" height="1em" width="1em"

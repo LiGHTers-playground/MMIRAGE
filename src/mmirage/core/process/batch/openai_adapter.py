@@ -119,7 +119,7 @@ class OpenAIBatchAdapter(BatchSubmissionAdapter):
         config: BatchProviderConfig,
     ) -> Dict[str, Any]:
         openai_config = self._require_openai_config(config)
-        client = self._create_client(openai_config)
+        client = self._client(openai_config)
 
         jsonl_lines = [
             json.dumps(req, ensure_ascii=False, separators=(",", ":"))
@@ -158,7 +158,7 @@ class OpenAIBatchAdapter(BatchSubmissionAdapter):
         config: BatchProviderConfig,
     ) -> BatchSubmissionResult:
         openai_config = self._require_openai_config(config)
-        client = self._create_client(openai_config)
+        client = self._client(openai_config)
         retrieved = client.batches.retrieve(provider_batch_id)
         # `parse_submission_result` is typed for dicts and gets SDK objects:
         # item 6 of #61 calls `.model_dump()` where the answers come in.
@@ -176,7 +176,7 @@ class OpenAIBatchAdapter(BatchSubmissionAdapter):
         before returning rows to the provider-agnostic collector.
         """
         openai_config = self._require_openai_config(config)
-        client = self._create_client(openai_config)
+        client = self._client(openai_config)
 
         retrieved = client.batches.retrieve(provider_batch_id)
         status = getattr(retrieved, "status", None) or "unknown"
@@ -321,6 +321,18 @@ class OpenAIBatchAdapter(BatchSubmissionAdapter):
                     return message
 
         return ""
+
+    def _client(self, config: OpenAIBatchConfig) -> OpenAI:
+        """The SDK client for ``config``, built once and reused by this adapter.
+
+        Rebuilt if the API key or the endpoint settings change.
+        """
+        key = (os.environ.get("OPENAI_API_KEY", "").strip(), config.base_url)
+        cached = self.__dict__.get("_cached_client")
+        if cached is None or cached[0] != key:
+            cached = (key, self._create_client(config))
+            self._cached_client = cached
+        return cached[1]
 
     @staticmethod
     def _create_client(config: OpenAIBatchConfig) -> OpenAI:
