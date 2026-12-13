@@ -197,6 +197,8 @@ def _map_split(
 
     # Filled in-process by rewrite_batch, one call per batch in dataset order.
     # Safe because num_proc is unset: the map runs in this process.
+    rows_seen_before = mapper.rows_seen.copy()
+    errors_before = mapper.rows_dropped_by_error.copy()
     kept: List[int] = []
     ds_processed = split_ds.map(
         rewrite_batch,
@@ -214,6 +216,7 @@ def _map_split(
         },
         remove_columns=split_ds.column_names,
     )
+    mapper.check_filter_errors(rows_seen_before, errors_before)
     if remove_columns or len(ds_processed) == 0:
         return ds_processed
 

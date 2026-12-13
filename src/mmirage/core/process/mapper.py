@@ -161,7 +161,11 @@ class MMIRAGEMapper:
             )
         return lines
 
-    def check_filter_errors(self) -> None:
+    def check_filter_errors(
+        self,
+        rows_seen_before: Optional[Dict[int, int]] = None,
+        errors_before: Optional[Dict[int, int]] = None,
+    ) -> None:
         """Fail when a filter step's predicate raised on every row it saw.
 
         A predicate that errors on some rows reflects the data; one that errors
@@ -172,7 +176,9 @@ class MMIRAGEMapper:
             RuntimeError: Naming the step and its predicate.
         """
         for idx, seen in self.rows_seen.items():
-            if seen > 0 and self.rows_dropped_by_error[idx] == seen:
+            seen -= (rows_seen_before or {}).get(idx, 0)
+            errors = self.rows_dropped_by_error[idx] - (errors_before or {}).get(idx, 0)
+            if seen > 0 and errors == seen:
                 step = cast(FilterStep, self.output_vars[idx])
                 raise RuntimeError(
                     f"Filter step outputs[{idx}] ({step.predicate!r}) raised on "

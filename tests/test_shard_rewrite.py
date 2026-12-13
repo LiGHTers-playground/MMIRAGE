@@ -1,5 +1,6 @@
 """Real ``Dataset.map`` through ``_map_split`` with a filter step."""
 
+import pytest
 from datasets import ClassLabel, Dataset, DatasetDict, Features, Image, Value
 from fake_processor import FakeConfig, FakeOutputVar
 from PIL import Image as PILImage
@@ -129,6 +130,32 @@ def test_dataset_dict_selects_the_right_rows_per_split():
     assert out["b"]["source"] == ["also long"]
     assert mapper.rows_seen == {1: 5}
     assert mapper.rows_filtered == {1: 3}
+
+
+def test_filter_errors_are_checked_per_split():
+    mapper = MMIRAGEMapper(
+        processor_configs=[],
+        input_vars=[InputVar(name="text", key="text")],
+        output_vars=[FilterStep(predicate="text.value > 0")],
+    )
+    renderer = TemplateRenderer({"source": "{{ text }}"})
+
+    def map_split(values):
+        return _map_split(
+            Dataset.from_dict({"text": values}),
+            mapper=mapper,
+            renderer=renderer,
+            image_base_path=None,
+            batch_size=1,
+            remove_columns=True,
+            desc="test",
+        )
+
+    assert len(map_split([{"value": 1}, {"value": 2}])) == 2
+    with pytest.raises(RuntimeError, match="raised on every one of its 1 rows"):
+        map_split([{"other": 1}])
+    assert mapper.rows_seen == {0: 3}
+    assert mapper.rows_dropped_by_error == {0: 1}
 
 
 def test_no_filter_path_is_unchanged():
