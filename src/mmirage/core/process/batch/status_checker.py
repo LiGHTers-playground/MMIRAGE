@@ -21,7 +21,7 @@ from mmirage.core.process.batch.metadata_utils import (
 from mmirage.core.process.batch.provider_resolution import resolve_provider_configs
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 from mmirage.core.process.batch.registry import BatchAdapterRegistry
 
@@ -160,7 +160,7 @@ def main(argv: List[str] | None = None) -> int:
     provider resolution failures.
     """
     args = _build_arg_parser().parse_args(argv)
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
 
     try:
         return check_batches(load_mmirage_config(args.config), args.metadata_path)

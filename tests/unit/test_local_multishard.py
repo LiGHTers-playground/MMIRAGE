@@ -6,16 +6,16 @@ import shutil
 import pytest
 
 from mmirage import cli
-from mmirage.config.utils import load_mmirage_config
-from mmirage.merge_shards import merge_from_config
-from mmirage.shard_utils import (
-    ShardStats,
+from mmirage.config.load import load_mmirage_config
+from mmirage.runtime.merge import merge_from_config
+from mmirage.runtime.state import (
     ShardStatus,
-    _mark_failure,
-    _write_status,
+    mark_failure,
     read_status,
     shard_state_dir,
+    write_status,
 )
+from mmirage.runtime.stats import ShardStats
 
 CONFIG = """\
 processors: []
@@ -67,7 +67,7 @@ def test_local_run_processes_every_shard(tmp_path, config_path):
 def test_merge_refuses_a_failed_shard_unless_partial_is_allowed(tmp_path, config_path):
     cfg = load_mmirage_config(config_path)
     assert cli.launch_pipeline(cfg, config_path) == 0
-    _mark_failure(shard_state_dir(1, str(tmp_path / "state")), "boom")
+    mark_failure(shard_state_dir(1, str(tmp_path / "state")), "boom")
 
     with pytest.raises(RuntimeError, match=r"1 \(failed\)"):
         merge_from_config(cfg)
@@ -139,7 +139,7 @@ def test_merge_empty_dataset_ignores_stale_out_of_range_shard(tmp_path, config_p
     config.write_text(config.read_text().replace("num_shards: 3", "num_shards: 2"))
     cfg = load_mmirage_config(config_path)
     for shard in range(2):
-        _write_status(
+        write_status(
             shard_state_dir(shard, str(tmp_path / "state")),
             ShardStatus(
                 status="success", stats=ShardStats(rows_written_by_dataset=[0])
@@ -175,7 +175,7 @@ def test_merge_rejects_unknown_dataset_counts(tmp_path, config_path, counts):
     cfg = load_mmirage_config(config_path)
     for shard in range(3):
         stats = ShardStats(rows_written_by_dataset=counts if shard == 0 else [0])
-        _write_status(
+        write_status(
             shard_state_dir(shard, str(tmp_path / "state")),
             ShardStatus(status="success", stats=stats),
         )

@@ -86,7 +86,7 @@ def test_two_outputs_of_the_same_rows_are_both_merged(
 
     rows = _merge(tmp_path, monkeypatch, processor)
 
-    assert {_key(row): row["caption"] for row in rows} == {
+    assert {_key(row): row["generated_text"] for row in rows} == {
         (0, "", 0, "caption"): "a",
         (0, "", 0, "summary"): "a",
         (0, "", 1, "caption"): "b",
@@ -103,7 +103,7 @@ def test_each_dataset_counts_its_rows_from_zero(tmp_path, monkeypatch, unit_prov
 
     rows = _merge(tmp_path, monkeypatch, processor)
 
-    assert [(_key(row), row["caption"]) for row in rows] == [
+    assert [(_key(row), row["generated_text"]) for row in rows] == [
         ((0, "", 0, "caption"), "a"),
         ((0, "", 1, "caption"), "b"),
         ((1, "", 0, "caption"), "c"),
@@ -119,7 +119,7 @@ def test_splits_of_one_dataset_do_not_collide(tmp_path, monkeypatch, unit_provid
 
     rows = _merge(tmp_path, monkeypatch, processor)
 
-    assert {_key(row): row["caption"] for row in rows} == {
+    assert {_key(row): row["generated_text"] for row in rows} == {
         (0, "test", 0, "caption"): "b",
         (0, "train", 0, "caption"): "a",
     }
@@ -141,7 +141,7 @@ def test_rows_dropped_by_an_earlier_filter_keep_their_position(
 
     rows = _merge(tmp_path, monkeypatch, mapper.processors["batch_api"])
 
-    assert [(row["source_index"], row["caption"]) for row in rows] == [
+    assert [(row["source_index"], row["generated_text"]) for row in rows] == [
         (0, "a"),
         (2, "c"),
         (4, "e"),

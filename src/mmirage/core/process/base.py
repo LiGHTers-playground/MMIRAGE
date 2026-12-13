@@ -44,7 +44,7 @@ class ProcessorContext:
     """
 
     shard_id: int = 0
-    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:6])
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     export_prompts_path: Optional[str] = None
 
 
@@ -55,6 +55,8 @@ class ProcessorMetrics:
     input_tokens: int = 0
     output_tokens: int = 0
     load_seconds: float = 0.0
+    # Rows a processor filled with its fallback value instead of failing them.
+    rows_fallback: int = 0
 
 
 C = TypeVar("C", bound=OutputVar)

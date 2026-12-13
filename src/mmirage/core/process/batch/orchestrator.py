@@ -41,12 +41,14 @@ class BatchSubmissionOrchestrator:
         export_batch_prefix: str = "",
         shard_id: int = 0,
         processor_name: str = "",
+        run_id: str = "",
     ) -> None:
         self.adapter = adapter
         self.config = config
         self.shard_id = shard_id
         # Recorded in receipts, so merge and check find this processor's config.
         self.processor_name = processor_name
+        self.run_id = run_id
         self._export_prompts_path = export_prompts_path
         self._export_batch_prefix = export_batch_prefix
         # The open chunk: requests waiting for more to fill it.
@@ -216,6 +218,7 @@ class BatchSubmissionOrchestrator:
             "receipt_version": RECEIPT_VERSION,
             "provider": self.config.provider,
             "processor_name": self.processor_name,
+            "run_id": self.run_id,
             "shard_id": self.shard_id,
             "chunk_id": chunk_id,
             "provider_batch_id": parsed_result.provider_batch_id,

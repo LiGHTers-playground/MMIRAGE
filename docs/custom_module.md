@@ -8,8 +8,8 @@ The **Custom Processor** allows you to inject arbitrary, user-defined Python log
 * **Concurrency:** Inside one shard, many workers can work at the same time, independently.
 * **Strict Order Preservation:** The processor guarantees that the output of each row is written at their original position into the batch.
 * **Fault Tolerance:**
-  * **Soft Fail:** If rows throw a standard Python exception or time out, the pipeline catches it, logs the error, injects your predefined `fallback_value`, and keeps the batch moving.
-  * **Circuit Breaker (Hard Fail):** If the script behaves wrongly and hits a configured threshold of number of timeouts (`max_timeouts`) or exceptions (`max_errors`), the processor intentionally trips a circuit breaker, halts the pool, and cleanly fails the shard to prevent infinite pipeline hangs.
+  * **Row Errors:** If a row throws a standard Python exception or times out, that row fails and the batch keeps moving. The row is then dropped, kept with `null`, or fails the shard per [`on_row_error`](configuration.md#processing_paramson_row_error-and-max_row_error_rate). If you set a `fallback_value`, the row gets it instead and is counted in `rows_fallback` in the shard stats.
+  * **Circuit Breaker (Hard Fail):** If you set `max_timeouts` or `max_errors` and the script hits that threshold of number of timeouts (`max_timeouts`) or exceptions (`max_errors`), the processor intentionally trips a circuit breaker, halts the pool, and cleanly fails the shard to prevent infinite pipeline hangs.
   * **Fatal Worker Crash:** If a worker process dies outright (OOM kill, segfault, `os._exit()`), the circuit breaker trips **immediately**, regardless of `max_errors`. A dead worker is not a recoverable row-level error, so no `fallback_value` is applied and the shard fails.
 * **Seamless Local Imports:** Your custom script can safely import other local helper modules. Your script is loaded at runtime, and its folder is temporarily added to Python’s module search path (sys.path).
 
@@ -139,12 +139,14 @@ See the [CLI Reference](cli.md) for the full set of flags.
 | `function_name` | `str` | *None* | **Required.** The exact name of the callable function inside your script. |
 | `max_workers` | `int` | `1` | Number of concurrent processes spawned. Scale this based on CPU availability. |
 | `timeout_ms` | `int` | *None* | Maximum time (in milliseconds) a single row is allowed to process before soft-failing. Left unset, rows run untimed and a hanging script stalls the shard indefinitely. |
-| `max_timeouts` | `int` | `1` | Number of `TimeoutError` occurrences allowed before the circuit breaker trips and fails the shard. Counted cumulatively over the whole shard, the counter is never reset between batches. Inert when `timeout_ms` is unset. |
-| `max_errors` | `int` | `1` | Number of standard `Exceptions` allowed before the circuit breaker trips. Cumulative over the shard, same as `max_timeouts`. |
-| `fallback_value` | `Any` | `None` | The default value safely written to the output variable if the script soft-fails. Should have the same type as a normal return value. |
+| `max_timeouts` | `int` | *None* | Number of `TimeoutError` occurrences at which the circuit breaker trips and fails the shard. Unset: no breaker; `max_row_error_rate` decides at the end of the shard. Counted cumulatively over the whole shard, the counter is never reset between batches. Inert when `timeout_ms` is unset. |
+| `max_errors` | `int` | *None* | Number of standard `Exceptions` at which the circuit breaker trips. Unset: no breaker. Cumulative over the shard, same as `max_timeouts`. |
+| `fallback_value` | `Any` | *None* | Written to the output variable when the row times out or raises, instead of failing the row. Should have the same type as a normal return value. Unset (or `null`), the row fails. |
 | `start_method` | `str` | `"spawn"` | How worker processes are created: `spawn`, `fork` or `forkserver`. See below. |
 
-> **Tip:** The two counters are cumulative and never reset, so on a large shard a tolerant `max_errors: 3` will eventually trip on any script that fails even occasionally. Size them against the total number of rows in a shard, not against a batch — and keep them low deliberately if you would rather fail fast than produce a file silently full of `fallback_value`.
+> **Note:** `max_timeouts` and `max_errors` used to default to `1`, which failed the shard on the first failed row. Set them to `1` to keep that behaviour.
+
+> **Tip:** The breakers stop a broken script early, while `max_row_error_rate` is only checked when the shard ends. The two counters are cumulative and never reset, so on a large shard a tolerant `max_errors: 3` will eventually trip on any script that fails even occasionally. Size them against the total number of rows in a shard, not against a batch — and keep them low deliberately if you would rather fail fast than produce a file silently full of `fallback_value`.
 
 ### Choosing a `start_method`
 
