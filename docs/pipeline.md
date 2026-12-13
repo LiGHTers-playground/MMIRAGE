@@ -58,7 +58,11 @@ During loading:
 - `${ENV_VAR}` references in string values are expanded from the process environment.
 - The raw dict is validated and cast to typed dataclasses via `dacite`.
 - `shard_id` set to `"$SLURM_ARRAY_TASK_ID"` is resolved to the integer value
-  of that environment variable at load time.
+  of that environment variable at load time. If the variable is unset, the
+  launcher falls back to `0`, but the shard worker (`mmirage.shard_process`)
+  stops with an error instead of silently processing shard 0.
+- `num_shards >= 1`, `0 <= shard_id < num_shards` and `batch_size >= 1` are
+  checked; invalid values raise an error.
 
 If required fields are missing or types do not match, MMIRAGE reports a clear
 error before doing any work.
@@ -130,6 +134,20 @@ parsed value is stored unchanged, nothing is clamped or discarded.
 A `custom` output skips the prompt step entirely: the row's variables are passed
 as a dictionary to your Python function, running in a separate process pool
 (see [Custom Module](custom_module.md)).
+
+A `filter` step evaluates its predicate on every row of the batch and drops the
+rows where it is falsy. The steps after it only see the rows that survived, so
+a filter placed before an `image_gen` step saves the generation for rows that
+would be dropped anyway. A shard whose rows are all filtered out writes no
+`shard_*` folder; `mmirage stats` reports the counts as `rows_filtered` and
+`rows_dropped_by_error`.
+
+The filter lives in the `outputs` list, rather than in a separate section,
+because where it sits is what it means: it can only read the variables
+declared above it, and only the steps below it are skipped for dropped rows.
+Its predicate is a Jinja2 expression because the variables it reads are the
+same ones prompts and the `output_schema` already address with Jinja2, so
+there is one syntax to learn and one set of filters (`| length`, `| lower`).
 
 ### 4c. Render the output schema
 

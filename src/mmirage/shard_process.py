@@ -10,7 +10,7 @@ import sys
 import traceback
 from typing import Any, Dict, List, Optional
 
-from datasets import DatasetDict
+from datasets import Dataset, DatasetDict, concatenate_datasets
 
 from mmirage.cli_utils.runtime import non_empty_path
 from mmirage.config.utils import load_mmirage_config
@@ -25,6 +25,7 @@ from mmirage.shard_utils import (
     _cleanup_old_shard_data,
     _count_rows,
     _dataset_out_dir,
+    _drop_empty_splits,
     _mark_failure,
     _mark_running,
     _mark_success,
@@ -89,7 +90,7 @@ def _cast_image_columns(ds: DatasetLike, cols: List[str]) -> DatasetLike:
                 normalized.append(v)
         return {col: normalized}
 
-    def _cast_column(dataset: DatasetLike, col: str) -> DatasetLike:
+    def _cast_column(dataset: Dataset, col: str) -> Dataset:
         dataset = dataset.map(
             _normalise_col,
             batched=True,
@@ -103,7 +104,7 @@ def _cast_image_columns(ds: DatasetLike, cols: List[str]) -> DatasetLike:
         for col in cols:
             for split in list(ds.keys()):
                 if col in ds[split].column_names:
-                    ds[split] = _cast_column(ds[split], col)  # pyright: ignore[reportArgumentType]
+                    ds[split] = _cast_column(ds[split], col)
     else:
         for col in cols:
             if col in ds.column_names:
@@ -113,29 +114,128 @@ def _cast_image_columns(ds: DatasetLike, cols: List[str]) -> DatasetLike:
 
 def rewrite_batch(
     batch: Dict[str, List[Any]],
+    indices: Optional[List[int]] = None,
+    *,
     mapper: MMIRAGEMapper,
     renderer: TemplateRenderer,
     image_base_path: Optional[str] = None,
+    kept: Optional[List[int]] = None,
+    row_offset: int = 0,
 ) -> Dict[str, List[Any]]:
     """Rewrite a batch of samples by applying transformations.
     Args:
         batch: Dictionary mapping column names to lists of values.
+        indices: Dataset positions of the rows; ``Dataset.map(with_indices=True)``
+            passes them as the second positional argument.
         mapper: MMIRAGEMapper for processing transformations.
         renderer: TemplateRenderer for generating output.
         image_base_path: Optional base directory for resolving relative image paths.
+        kept: When given, the dataset index of every row that survived the
+            filter steps is appended to it, in the order the rows come back
+            from the mapper. Requires ``indices``.
+        row_offset: Rows of the shard that come before this split, so that
+            ``row_offset + indices`` are positions in the shard.
     Returns:
         Dictionary mapping output keys to lists of rendered values.
-    Raises:
-        ValueError: If variables are not computable given the configuration.
     """
-    if not mapper.validate_vars():
-        raise ValueError(
-            "Uncomputable variables detected. Verify your configuration and make sure that there is no undefined variables"
-        )
-
-    batch_environment = mapper.rewrite_batch(batch, image_base_path)
+    source_indices = (
+        None if indices is None else [row_offset + index for index in indices]
+    )
+    batch_environment, positions = mapper.rewrite_batch(
+        batch, image_base_path, source_indices=source_indices
+    )
+    if kept is not None:
+        if indices is None:
+            raise ValueError(
+                "`kept` needs the row indices; map with `with_indices=True`."
+            )
+        # The mapper reports positions within this batch; `indices` turns them
+        # into dataset positions.
+        kept.extend(indices[position] for position in positions)
+    if not batch_environment:
+        # The renderer returns {} for no rows, which `Dataset.map` rejects as a
+        # schema mismatch; an empty list per output key is a valid 0-row batch.
+        return {key: [] for key in renderer.output_schema}
     rendered_list = renderer.batch_render(batch_environment)
     return rendered_list
+
+
+def _map_split(
+    split_ds: Dataset,
+    mapper: MMIRAGEMapper,
+    renderer: TemplateRenderer,
+    image_base_path: Optional[str],
+    batch_size: int,
+    remove_columns: bool,
+    desc: str,
+    row_offset: int = 0,
+) -> Dataset:
+    """Map one dataset (or one split of a dataset dict) through ``rewrite_batch``.
+
+    Columns are removed per split so a ``DatasetDict`` whose splits have
+    different columns does not fail on a column missing from one of them.
+
+    With a filter step the map may return fewer rows than it received, which
+    ``Dataset.map`` only accepts when every input column is removed. The kept
+    row positions are collected instead, and when the caller wants the input
+    columns they are selected back and joined column-wise onto the output.
+    """
+    if not mapper.has_filter:
+        return split_ds.map(
+            rewrite_batch,
+            batched=True,
+            batch_size=batch_size,
+            load_from_cache_file=False,
+            desc=desc,
+            fn_kwargs={
+                "mapper": mapper,
+                "renderer": renderer,
+                "image_base_path": image_base_path,
+            },
+            remove_columns=_remove_columns(split_ds) if remove_columns else [],
+        )
+
+    # Filled in-process by rewrite_batch, one call per batch in dataset order.
+    # Safe because num_proc is unset: the map runs in this process.
+    rows_seen_before = mapper.rows_seen.copy()
+    errors_before = mapper.rows_dropped_by_error.copy()
+    kept: List[int] = []
+    ds_processed = split_ds.map(
+        rewrite_batch,
+        batched=True,
+        batch_size=batch_size,
+        with_indices=True,
+        load_from_cache_file=False,
+        desc=desc,
+        fn_kwargs={
+            "mapper": mapper,
+            "renderer": renderer,
+            "image_base_path": image_base_path,
+            "kept": kept,
+            "row_offset": row_offset,
+        },
+        remove_columns=split_ds.column_names,
+    )
+    mapper.check_filter_errors(rows_seen_before, errors_before)
+    if remove_columns or len(ds_processed) == 0:
+        return ds_processed
+
+    # The positions are tracked beside the environments, so they can only
+    # desync if a processor returns a batch of a different length than it was
+    # given; `concatenate_datasets(axis=1)` would join the halves regardless.
+    if len(kept) != len(ds_processed):
+        raise RuntimeError(
+            f"{len(kept)} kept row indices for {len(ds_processed)} output rows"
+        )
+
+    # Join the surviving input rows back on. `concatenate_datasets(axis=1)`
+    # keeps features such as ClassLabel and Image as-is but raises on a
+    # duplicated column name, so output-schema columns are dropped from the
+    # input side first (the map would have overwritten them anyway).
+    kept_ds = split_ds.select(kept).remove_columns(
+        [c for c in split_ds.column_names if c in renderer.output_schema]
+    )
+    return concatenate_datasets([kept_ds, ds_processed], axis=1)
 
 
 def main():
@@ -162,6 +262,12 @@ def main():
     loading_params = cfg.loading_params
     processing_params = cfg.processing_params
     datasets_config = loading_params.datasets
+
+    if loading_params.is_shard_id_unresolved():
+        raise ValueError(
+            "shard_id references an environment variable that is not set in the "
+            "worker (e.g. SLURM_ARRAY_TASK_ID)"
+        )
 
     if not datasets_config:
         raise ValueError("No datasets provided in config.loading_params.datasets")
@@ -229,6 +335,29 @@ def main():
             f"→ {total_rows} total rows; this logical shard has {shard_rows} rows."
         )
 
+        if shard_rows == 0:
+            # Nothing to process: skip model loading and record an empty success.
+            # An earlier run may have left output behind, and this shard writes
+            # no folder to replace it, so clear it here. The retry cleanup above
+            # does not cover this: it only runs from the second attempt on, and
+            # a rerun with a fresh or cleared state directory is attempt #1.
+            for ds_config in datasets_config:
+                _cleanup_old_shard_data(_dataset_out_dir(shard_id, ds_config))
+            logger.info(
+                f"Logical shard {shard_id} has no input rows; marking success "
+                "without loading processors."
+            )
+            _mark_success(
+                state_dir,
+                stats=ShardStats(
+                    rows_processed=0,
+                    rows_written=0,
+                    rows_filtered=0,
+                    rows_dropped_by_error=0,
+                ),
+            )
+            return
+
         mapper = MMIRAGEMapper(
             cfg.processors,
             processing_params.inputs,
@@ -244,34 +373,66 @@ def main():
             if collect_stats and gpu_poller is not None:
                 gpu_poller.start()
 
-            ds_processed_all: List[DatasetLike] = []
+            ds_processed_all: List[Optional[DatasetLike]] = []
+            # Position in the shard of the first row of the next split, so that
+            # batch requests record rows unique across splits and datasets.
+            row_offset = 0
             for ds_idx, ds_shard in enumerate(ds_all_shard):
                 ds_config = datasets_config[ds_idx]
-                if processing_params.remove_columns:
-                    remove_columns = _remove_columns(ds_shard)
-                else:
-                    remove_columns = []
 
                 logger.info(
                     f"Processing dataset {ds_idx} for shard {shard_id}: "
                     f"image_base_path={ds_config.image_base_path}, output_dir={ds_config.output_dir}"
                 )
 
-                ds_processed = ds_shard.map(
-                    rewrite_batch,
-                    batched=True,
-                    batch_size=loading_params.get_batch_size(),
-                    load_from_cache_file=False,
-                    desc=f"Shard {shard_id}/{last_shard_id} dataset {ds_idx}",
-                    fn_kwargs={
-                        "mapper": mapper,
-                        "renderer": renderer,
-                        "image_base_path": ds_config.image_base_path,
-                    },
-                    remove_columns=remove_columns,
-                )
-                # Drain stateful batch accumulators once this dataset map iteration finishes.
+                desc = f"Shard {shard_id}/{last_shard_id} dataset {ds_idx}"
+                ds_processed: DatasetLike
+                if isinstance(ds_shard, DatasetDict):
+                    # Each split's rows follow those of the splits before it.
+                    split_offsets = {}
+                    for split, split_ds in ds_shard.items():
+                        split_offsets[split] = row_offset
+                        row_offset += len(split_ds)
+                    ds_processed = DatasetDict(
+                        {
+                            split: _map_split(
+                                split_ds,
+                                mapper=mapper,
+                                renderer=renderer,
+                                image_base_path=ds_config.image_base_path,
+                                batch_size=loading_params.get_batch_size(),
+                                remove_columns=processing_params.remove_columns,
+                                desc=f"{desc} split {split}",
+                                row_offset=split_offsets[split],
+                            )
+                            for split, split_ds in ds_shard.items()
+                        }
+                    )
+                else:
+                    ds_processed = _map_split(
+                        ds_shard,
+                        mapper=mapper,
+                        renderer=renderer,
+                        image_base_path=ds_config.image_base_path,
+                        batch_size=loading_params.get_batch_size(),
+                        remove_columns=processing_params.remove_columns,
+                        desc=desc,
+                        row_offset=row_offset,
+                    )
+                    row_offset += len(ds_shard)
+                # Drain stateful batch accumulators once every split of this dataset is mapped.
                 mapper.finalize_processors()
+
+                # A 0-row dataset cannot be cast or saved; None means "nothing to write".
+                ds_to_save = _drop_empty_splits(ds_processed)
+                if ds_to_save is None:
+                    logger.info(
+                        f"Shard {shard_id} wrote 0 rows for dataset {ds_idx}; "
+                        "no output folder will be created."
+                    )
+                    ds_processed_all.append(None)
+                    continue
+                ds_processed = ds_to_save
 
                 image_cols = _image_path_schema_cols(
                     processing_params.outputs,
@@ -292,11 +453,20 @@ def main():
 
                 ds_processed_all.append(ds_processed)
 
-            for ds_idx, (ds_config, ds_processed) in enumerate(
+            # Before any save, so a two-dataset shard never writes dataset 0
+            # and then fails on dataset 1.
+            mapper.check_filter_errors()
+            for line in mapper.filter_summary():
+                logger.info(line)
+
+            for ds_idx, (ds_config, ds_to_write) in enumerate(
                 zip(datasets_config, ds_processed_all)
             ):
                 out_dir = _dataset_out_dir(shard_id, ds_config)
-                _save_dataset_atomic(ds_processed, out_dir)
+                if ds_to_write is None:
+                    _cleanup_old_shard_data(out_dir)
+                    continue
+                _save_dataset_atomic(ds_to_write, out_dir)
                 logger.info(f"✅ Saved dataset {ds_idx} shard in: {out_dir}")
 
             gpu_info = (
@@ -319,8 +489,16 @@ def main():
                     num_gpus = int(tp)
                     break
 
+            # Datasets that produced 0 rows were replaced by None and never saved.
+            rows_written = sum(
+                _count_rows(ds) for ds in ds_processed_all if ds is not None
+            )
+
             stats = ShardStats(
                 rows_processed=shard_rows,
+                rows_written=rows_written,
+                rows_filtered=mapper.total_rows_filtered(),
+                rows_dropped_by_error=mapper.total_rows_dropped_by_error(),
                 gpu_util_mean=gpu_info["mean"],
                 gpu_util_min=gpu_info["min"],
                 gpu_util_max=gpu_info["max"],

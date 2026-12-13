@@ -7,7 +7,7 @@ import os
 import shlex
 import subprocess
 import time
-from typing import Optional, Sequence
+from typing import List, Optional
 
 from mmirage.cli_utils.runtime import create_directories, expand_path, get_project_root
 from mmirage.config.config import MMirageConfig
@@ -60,7 +60,7 @@ def build_sbatch_script(
     cfg: MMirageConfig,
     config_path: str,
     collect_stats: bool = False,
-    shard_ids: Optional[Sequence[int]] = None,
+    shard_ids: Optional[List[int]] = None,
 ) -> str:
     """Build the sbatch payload for shard processing."""
     project_root = get_project_root(cfg)
@@ -135,7 +135,7 @@ def build_sbatch_script(
 def submit_slurm_job(
     cfg: MMirageConfig,
     config_path: str,
-    shard_ids: Optional[Sequence[int]] = None,
+    shard_ids: Optional[List[int]] = None,
     collect_stats: bool = False,
 ) -> Optional[int]:
     """Submit a SLURM shard-processing job and return its job ID."""
@@ -207,18 +207,27 @@ def submit_slurm_job(
         return None
 
 
+def slurm_job_gone(job_id: int | str) -> bool:
+    """Return True only when squeue confirms the job is no longer queued.
+
+    Any other squeue failure counts as "still queued".
+    """
+    result = subprocess.run(
+        ["squeue", "-h", "-j", str(job_id)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return not result.stdout.strip()
+    # Once Slurm purges a finished job (after MinJobAge), squeue rejects its id.
+    return "Invalid job id specified" in result.stderr
+
+
 def wait_for_slurm_job(job_id: int, cfg: MMirageConfig) -> None:
     """Wait for a SLURM job array to leave the queue."""
     logger.info("Waiting for SLURM job %s", job_id)
-    while True:
-        result = subprocess.run(
-            ["squeue", "-h", "-j", str(job_id)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0 and not result.stdout.strip():
-            break
+    while not slurm_job_gone(job_id):
         time.sleep(cfg.execution_params.poll_interval_seconds)
 
     if cfg.execution_params.settle_time_seconds > 0:
