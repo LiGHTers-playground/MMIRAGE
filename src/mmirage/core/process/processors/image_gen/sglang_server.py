@@ -18,7 +18,7 @@ from collections import deque
 from typing import Deque, Dict, List, Optional
 
 from mmirage.core.process.processors.image_gen.config import SGLangBackendConfig
-from mmirage.runtime.services import service_url_env_var
+from mmirage.core.process.services import service_url_env_var
 
 logger = logging.getLogger(__name__)
 

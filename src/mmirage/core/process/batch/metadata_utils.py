@@ -50,6 +50,7 @@ class BatchMetadataRecord:
     # Name of the batch_api processor that wrote the receipt; empty for
     # receipts written before processors had names.
     processor_name: str = ""
+    run_id: str = ""
     shard_id: int = 0
     # ISO-8601 UTC as written by the orchestrator, so newer receipts sort later as text.
     submitted_at_utc: str = ""
@@ -97,6 +98,7 @@ class BatchMetadataRecord:
             provider=provider,
             provider_batch_id=provider_batch_id,
             processor_name=str(payload.get("processor_name") or "").strip(),
+            run_id=str(payload.get("run_id") or "").strip(),
             requests=requests,
             shard_id=shard_id,
             submitted_at_utc=submitted_at_utc,

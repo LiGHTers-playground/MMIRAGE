@@ -487,7 +487,10 @@ def test_a_prompt_that_cannot_render_fails_only_its_row(monkeypatch):
     output_var = LLMOutputVar(name="answer", type="llm", prompt="{{ meta.a.b }}")
 
     results = processor.batch_process_sample(
-        [VariableEnvironment({"meta": {}}), VariableEnvironment({"meta": {"a": {}}})],
+        [
+            VariableEnvironment({"meta": {}}),
+            VariableEnvironment({"meta": {"a": {"b": "x"}}}),
+        ],
         output_var,
     )
 

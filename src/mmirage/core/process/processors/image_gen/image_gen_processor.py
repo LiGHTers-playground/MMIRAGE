@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, override
 
 import jinja2
 
+from mmirage.core import templating
 from mmirage.core.process.base import (
     BaseProcessor,
     ProcessorContext,
@@ -59,7 +60,7 @@ def _create_backend(config: ImageGenConfig) -> ImageGenerationBackend:
         client = config.external
         base_url = client.base_url
     elif config.backend == "sglang":
-        from mmirage.runtime.services import service_url_env_var
+        from mmirage.core.process.services import service_url_env_var
 
         assert config.sglang is not None  # validated in __post_init__
         client = config.sglang
@@ -69,7 +70,7 @@ def _create_backend(config: ImageGenConfig) -> ImageGenerationBackend:
             raise RuntimeError(
                 f"backend='sglang' needs the server of processor '{config.name}', "
                 f"which `mmirage run` starts and publishes as {env_var}; it is not set. "
-                "Launch shards with `mmirage run`, not `mmirage.shard_process` directly."
+                "Launch shards with `mmirage run`, not `mmirage.runtime.shard_worker` directly."
             )
     else:
         raise ValueError(f"Unknown image_gen backend={config.backend!r}")
@@ -420,13 +421,13 @@ class ImageGenProcessor(BaseProcessor[ImageGenOutputVar]):
         self, batch: List[VariableEnvironment], output_var: ImageGenOutputVar
     ) -> List[VariableEnvironment]:
         """Generate images for each sample in the batch."""
-        prompt_template = jinja2.Template(output_var.prompt)
+        prompt_template = templating.compile(output_var.prompt)
         negative_prompt_template = (
-            jinja2.Template(output_var.negative_prompt)
+            templating.compile(output_var.negative_prompt)
             if output_var.negative_prompt
             else None
         )
-        filename_template = jinja2.Template(output_var.filename_template)
+        filename_template = templating.compile(output_var.filename_template)
 
         if self._parallel_inference and len(batch) > 1:
             return self._batch_process_parallel(

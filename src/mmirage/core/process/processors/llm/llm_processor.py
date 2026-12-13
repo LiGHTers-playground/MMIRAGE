@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 from transformers import AutoTokenizer
 
+from mmirage.core import templating
 from mmirage.core.process.base import (
     BaseProcessor,
     ProcessorContext,
@@ -260,7 +261,7 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
             if output_var.has_schema_constraints():
                 constraint_model = json_schema
 
-        template = jinja2.Template(output_var.prompt)
+        template = templating.compile(output_var.prompt)
         results: List[Optional[VariableEnvironment]] = [None] * len(batch)
         prompts: dict[int, str] = {}
         for i, env in enumerate(batch):
