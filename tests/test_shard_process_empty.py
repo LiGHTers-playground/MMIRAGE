@@ -208,3 +208,28 @@ def test_zero_output_dataset_clears_stale_output_from_a_previous_run(
     assert status["stats"]["rows_processed"] == 2
     assert status["stats"]["rows_written"] == 0
     assert not os.path.exists(stale_dir)
+
+
+def test_zero_output_preserves_stale_output_when_later_check_fails(
+    tmp_path, monkeypatch
+):
+    def _render_nothing(self, batch):
+        return {key: [] for key in self.output_schema}
+
+    def _fail_check(self):
+        raise RuntimeError("later check failed")
+
+    monkeypatch.setattr(TemplateRenderer, "batch_render", _render_nothing)
+    monkeypatch.setattr(shard_process.MMIRAGEMapper, "check_filter_errors", _fail_check)
+    config_path = _write_config(
+        tmp_path, num_rows=2, num_shards=1, shard_id=0, remove_columns=True
+    )
+    stale_dir = _save_stale_shard_output(tmp_path, 0)
+    monkeypatch.setattr(sys, "argv", ["shard_process", "--config", config_path])
+
+    with pytest.raises(SystemExit):
+        shard_process.main()
+
+    assert load_from_disk(stale_dir)["source"] == ["stale"]
+    with open(tmp_path / "state" / "shard_0" / "status.json") as f:
+        assert json.load(f)["status"] == "failed"
