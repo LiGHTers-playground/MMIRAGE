@@ -1,16 +1,17 @@
-from mmirage.cli_utils.status import collect_bench_stats
-from mmirage.config.config import MMirageConfig, ProcessingParams
-from mmirage.config.loading import LoadingParams
-from mmirage.shard_utils import (
-    ShardStats,
+from mmirage.config.schema import LoadingParams, MMirageConfig, ProcessingParams
+from mmirage.runtime.state import (
     ShardStatus,
-    _write_status,
     shard_state_dir,
+    write_status,
+)
+from mmirage.runtime.stats import (
+    ShardStats,
+    aggregate_bench_stats,
 )
 
 
 def _write_success(state_root: str, shard_id: int, stats: ShardStats) -> None:
-    _write_status(
+    write_status(
         shard_state_dir(shard_id, state_root),
         ShardStatus(status="success", shard_id=shard_id, stats=stats),
     )
@@ -64,7 +65,7 @@ def test_aggregate_sums_row_counts_over_reporting_shards(tmp_path):
         loading_params=LoadingParams(state_dir=state_root, num_shards=2),
         processing_params=ProcessingParams(inputs=[], outputs=[], output_schema={}),
     )
-    aggregate = collect_bench_stats(cfg)["aggregate"]
+    aggregate = aggregate_bench_stats(cfg)["aggregate"]
 
     assert aggregate["completed_shards"] == 2
     assert aggregate["total_rows_processed"] == 15
@@ -82,7 +83,7 @@ def test_aggregate_row_counts_are_none_when_no_shard_reports_them(tmp_path):
         loading_params=LoadingParams(state_dir=state_root, num_shards=1),
         processing_params=ProcessingParams(inputs=[], outputs=[], output_schema={}),
     )
-    aggregate = collect_bench_stats(cfg)["aggregate"]
+    aggregate = aggregate_bench_stats(cfg)["aggregate"]
 
     assert aggregate["total_rows_written"] is None
     assert aggregate["total_rows_filtered"] is None

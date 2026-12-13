@@ -107,19 +107,19 @@ Merge shard outputs for all datasets listed in `loading_params.datasets`.
 
 ```bash
 mmirage merge --config configs/config.yaml [--output-root /path/to/merged] [--allow-partial]
-mmirage merge --config configs/batch_config.yaml --output-path merged.jsonl [--metadata-path PATH ...]
+mmirage merge --config configs/batch_config.yaml [--export-jsonl results.jsonl] [--metadata-path PATH ...]
 ```
 
 | Flag | Description |
 |---|---|
 | `--output-root PATH` | Root directory for merged outputs. MMIRAGE creates one subdirectory per dataset. If omitted, each dataset is merged into `<dataset.output_dir>/merged` |
-| `--allow-partial` | Merge the shards that succeeded even if others are missing, running or failed |
-| `--output-path PATH` | `batch_api` configs only: JSONL file for the merged batch results (**required**) |
+| `--allow-partial` | Merge the shards that succeeded even if others are missing, running or failed; for `batch_api` configs, count requests without a result as row errors |
+| `--export-jsonl PATH` | `batch_api` configs only: also write every request's raw provider result to this JSONL file (`--output-path` is an alias) |
 | `--metadata-path PATH [PATH ...]` | `batch_api` configs only: metadata receipt file(s). If omitted, receipts are resolved from each processor's `metadata_output_path` |
 
 `merge` first reads every shard's `status.json` and refuses, listing the shards concerned, unless they all succeeded; `--allow-partial` merges the successful shards anyway, with a warning. `mmirage run` applies the same check when `execution_params.merge` is true. Once every shard succeeded, a dataset with no `shard_*` folder is reported as empty and skipped only when every shard recorded 0 rows for it (for example, a filter step dropped them all); if a shard recorded rows for it, or has no per-dataset count, its outputs are missing and merge stops.
 
-For a config declaring a `batch_api` processor, `merge` retrieves the completed provider results and merges them by source index into `--output-path`, since the shards only hold submission placeholders — see [Batch API](batch_api.md).
+For a config declaring a `batch_api` processor, `merge` first resumes the shards awaiting provider batches: it injects the results into their saved rows, runs the remaining outputs and writes their shards — see [Batch API](batch_api.md).
 
 ---
 

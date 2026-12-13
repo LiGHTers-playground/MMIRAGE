@@ -6,10 +6,12 @@ import abc
 import os
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, ClassVar, Dict, List, Literal, Optional
+from typing import Any, ClassVar, Dict, List, Literal, Optional, Set
 
 import jmespath
 from PIL import Image
+
+from mmirage.core.templating import undeclared_names
 
 # Cache compiled JMESPath expressions to avoid recompilation across samples.
 _JMESPATH_CACHE: Dict[str, jmespath.parser.ParsedResult] = dict()
@@ -42,6 +44,8 @@ class BaseVar(abc.ABC):
 
     name: str = ""
     available_at_map_time: ClassVar[bool] = True
+    # Reads every variable of the row, not only the ones its template names.
+    reads_all_variables: ClassVar[bool] = False
 
 
 @dataclass
@@ -89,6 +93,25 @@ class OutputVar(BaseVar):
     @abc.abstractmethod
     def is_computable(self, vars: List[BaseVar]) -> bool:
         raise NotImplementedError()
+
+
+@dataclass
+class TemplatedOutputVar(OutputVar):
+    """An output computed from Jinja templates over the row's variables.
+
+    Attributes:
+        prompt: The template the processor renders for each row.
+    """
+
+    prompt: str = ""
+
+    def referenced_names(self) -> Set[str]:
+        """Names of the row variables its templates read."""
+        return set(undeclared_names(self.prompt))
+
+    def is_computable(self, vars: List[BaseVar]) -> bool:
+        """Whether every variable its templates read is in ``vars``."""
+        return not self.referenced_names() - {v.name for v in vars}
 
 
 def _to_abs_path(path: str) -> str:
@@ -170,20 +193,59 @@ def _resolve_image_input(value: Any, image_base_path: Optional[str] = None) -> A
     )
 
 
+@dataclass(frozen=True)
+class RowError:
+    """Why one row could not be computed.
+
+    Attributes:
+        output_name: The input or output variable that failed.
+        message: What went wrong.
+        exception_type: Name of the exception behind it, if any.
+    """
+
+    output_name: str
+    message: str
+    exception_type: str = ""
+
+    def __str__(self) -> str:
+        kind = f"{self.exception_type}: " if self.exception_type else ""
+        return f"{self.output_name}: {kind}{self.message}"
+
+
 class VariableEnvironment:
     """Environment for storing and accessing variables during processing."""
 
     def __init__(
-        self, var_env: Dict[str, Any], image_vars: Optional[set] = None
+        self,
+        var_env: Dict[str, Any],
+        image_vars: Optional[set] = None,
+        error: Optional[RowError] = None,
     ) -> None:
         """Initialize a variable environment.
 
         Args:
             var_env: Dictionary mapping variable names to their values.
             image_vars: Set of variable names that represent images. Defaults to empty set.
+            error: Set when computing one of the row's variables failed; the
+                row's later outputs are then not computed.
         """
         self._vars_env = var_env
         self._image_vars = image_vars or set()
+        self.error = error
+
+    def with_error(
+        self, output_name: str, message: str, exception_type: str = ""
+    ) -> "VariableEnvironment":
+        """Return this row marked as failed on ``output_name``, which is set to None."""
+        return VariableEnvironment(
+            self._vars_env | {output_name: None},
+            self._image_vars - {output_name},
+            RowError(output_name, message, exception_type),
+        )
+
+    def has_error(self) -> bool:
+        """Whether computing one of this row's variables failed."""
+        return self.error is not None
 
     def with_variable(
         self, key: str, value: Any, is_image: bool = False
@@ -201,7 +263,9 @@ class VariableEnvironment:
         new_image_vars = self._image_vars.copy()
         if is_image:
             new_image_vars.add(key)
-        return VariableEnvironment(self._vars_env | {key: value}, new_image_vars)
+        return VariableEnvironment(
+            self._vars_env | {key: value}, new_image_vars, self.error
+        )
 
     def to_dict(self) -> MappingProxyType:
         """Get an immutable view of the variable dictionary.
@@ -271,23 +335,27 @@ class VariableEnvironment:
 
         Returns:
             VariableEnvironment: Environment populated with extracted variables.
-
-        Raises:
-            ValueError: If a required input variable is not found in the sample.
+            A missing key or an unresolvable image marks the row with a
+            ``RowError`` instead of failing the batch.
         """
-        ret: Dict[str, Any] = {}
+        ret: Dict[str, Any] = {input_var.name: None for input_var in input_vars}
         image_vars: set = set()
 
         for input_var in input_vars:
             compiled_query = _get_compiled_query(input_var.key)
             value = compiled_query.search(sample)
             if value is None:
-                raise ValueError(
-                    f"Input variable '{input_var.name}' with key '{input_var.key}' not found in the sample."
+                return VariableEnvironment(ret, image_vars).with_error(
+                    input_var.name, f"key '{input_var.key}' not found in the sample"
                 )
 
             if input_var.is_image():
-                value = _resolve_image_input(value, image_base_path)
+                try:
+                    value = _resolve_image_input(value, image_base_path)
+                except (FileNotFoundError, RuntimeError) as exc:
+                    return VariableEnvironment(ret, image_vars).with_error(
+                        input_var.name, str(exc), type(exc).__name__
+                    )
                 image_vars.add(input_var.name)
 
             ret[input_var.name] = value
