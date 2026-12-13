@@ -11,7 +11,7 @@
 Clone the repository, create a virtual environment with [uv](https://docs.astral.sh/uv/), and install the base package:
 
 ```bash
-git clone git@github.com:EPFLiGHT/MMIRAGE.git
+git clone git@github.com:LiGHTers-playground/MMIRAGE.git
 cd MMIRAGE
 uv venv
 source .venv/bin/activate
@@ -37,8 +37,8 @@ Prebuilt images are published to GHCR for every push to `main`.
 ### GPU image
 
 ```bash
-docker pull ghcr.io/epflight/mmirage:latest-gpu
-docker run --rm -it --gpus all ghcr.io/epflight/mmirage:latest-gpu
+docker pull ghcr.io/lighters-playground/mmirage:latest-gpu
+docker run --rm -it --gpus all ghcr.io/lighters-playground/mmirage:latest-gpu
 ```
 
 The host must have NVIDIA GPU drivers, the NVIDIA Container Toolkit, and a recent Docker Engine with GPU support.
@@ -55,8 +55,8 @@ docker compose run --rm -it mmirage
 Suitable for workflows that do not require a local GPU (e.g. the `batch_api` processor):
 
 ```bash
-docker pull ghcr.io/epflight/mmirage:latest-cpu
-docker run --rm -it ghcr.io/epflight/mmirage:latest-cpu
+docker pull ghcr.io/lighters-playground/mmirage:latest-cpu
+docker run --rm -it ghcr.io/lighters-playground/mmirage:latest-cpu
 ```
 
 To build locally:

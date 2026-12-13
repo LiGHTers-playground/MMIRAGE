@@ -4,7 +4,6 @@ import json
 
 from batch_fixtures import UnitBatchConfig
 
-from mmirage import shard_process
 from mmirage.core.process.mapper import MMIRAGEMapper
 from mmirage.core.process.processors.batch_api.config import (
     BatchApiOutputVar,
@@ -13,6 +12,7 @@ from mmirage.core.process.processors.batch_api.config import (
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.variables import InputVar
 from mmirage.core.writer.renderer import TemplateRenderer
+from mmirage.runtime import shard_worker as shard_process
 
 
 def test_receipts_point_at_the_rows_that_survived_the_filter(tmp_path, unit_provider):

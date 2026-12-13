@@ -276,10 +276,11 @@ step. Filters apply, so use `foo | length > 0` rather than `foo.len`. The
 `{{ score > 0.5 }}` form is accepted too, but YAML reads a bare `{{` as a
 mapping, so it must be quoted: `predicate: "{{ score > 0.5 }}"`.
 
-A filter step must come before any `batch_api` output: batch requests are
-submitted before later steps run, and `mmirage merge` reads them back from the
-receipts, so a later filter could not keep its rows out of the merged result.
-The config is rejected at load otherwise.
+A filter step may read a `batch_api` output: it then runs in `mmirage merge`,
+once the results are in (see [Batch API](batch_api.md)). Rows it drops are left
+out of the shard; their requests were already submitted, so put a filter that
+does not need the results before the `batch_api` output to avoid paying for
+them.
 
 A row whose predicate raises — for example, `None` in a comparison, a missing
 attribute or key inside a variable, or a type error — is dropped and counted
@@ -366,6 +367,13 @@ output needs just `name` and `type` — the value comes from your Python functio
 ### `processing_params.output_schema`
 
 A dictionary describing the structure of each output sample. Values are Jinja2 templates that reference input or output variable names. Nested dicts and lists are supported.
+
+Templates, here and in prompts and filenames, are strict: reading a value a row
+does not have, such as `{{ answer.question }}` on an answer without a
+`question`, fails that row instead of rendering an empty string. The failure is
+named `output_schema` (or the output whose prompt failed) and handled per
+`on_row_error`. With `keep_null`, only the keys that cannot be rendered are
+`null`.
 
 ### `processing_params.remove_columns`
 

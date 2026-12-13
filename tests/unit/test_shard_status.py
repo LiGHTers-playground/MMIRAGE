@@ -10,19 +10,24 @@ from types import SimpleNamespace
 import pytest
 
 from mmirage import cli
-from mmirage.cli_utils import slurm as slurm_module
 from mmirage.cli_utils import status as status_module
-from mmirage.cli_utils.status import check_failed_shards
-from mmirage.config.config import ExecutionParams
-from mmirage.config.loading import LoadingParams
-from mmirage.shard_utils import (
+from mmirage.config.schema import ExecutionParams, LoadingParams
+from mmirage.runtime import state as state_module
+from mmirage.runtime.state import (
     ShardStatus,
-    _write_status,
     proc_start_time,
     proc_stat,
     read_status,
+    reconcile_stale_running,
     shard_state_dir,
+    write_status,
 )
+
+
+def check_failed_shards(cfg):
+    """What `mmirage check` does: mark dead "running" shards failed, then read."""
+    reconcile_stale_running(cfg)
+    return status_module.check_failed_shards(cfg)
 
 
 def _cfg(state_root, max_retries=3):
@@ -41,7 +46,7 @@ def _dead_pid():
 
 
 def _write(state_root, status, retry_count, **identity):
-    _write_status(
+    write_status(
         shard_state_dir(0, str(state_root)),
         ShardStatus(status=status, retry_count=retry_count, shard_id=0, **identity),
     )
@@ -66,7 +71,7 @@ if proc_start_time(ME) is not None:
 
 @pytest.mark.parametrize("identity,dead", CASES.values(), ids=CASES.keys())
 def test_running_shard_liveness(tmp_path, monkeypatch, identity, dead):
-    monkeypatch.setattr(status_module, "slurm_job_gone", lambda job: job == "gone")
+    monkeypatch.setattr(state_module, "slurm_job_gone", lambda job: job == "gone")
     _write(tmp_path, "running", 1, **identity)
 
     failed, summary = check_failed_shards(_cfg(tmp_path))
@@ -99,7 +104,7 @@ def test_success_written_during_liveness_check_is_kept(tmp_path, monkeypatch):
         _write(tmp_path, "success", 1)
         return False
 
-    monkeypatch.setattr(status_module, "shard_process_alive", finish_then_die)
+    monkeypatch.setattr(state_module, "shard_process_alive", finish_then_die)
 
     failed, summary = check_failed_shards(_cfg(tmp_path))
 
@@ -140,13 +145,11 @@ def test_slurm_retry_loop_relaunches_stale_running_shard(tmp_path, monkeypatch):
 
 def test_squeue_runs_once_per_job(tmp_path, monkeypatch):
     queried = []
-    monkeypatch.setattr(
-        status_module, "slurm_job_gone", lambda job: queried.append(job)
-    )
+    monkeypatch.setattr(state_module, "slurm_job_gone", lambda job: queried.append(job))
     cfg = _cfg(tmp_path)
     cfg.loading_params = LoadingParams(num_shards=3, state_dir=str(tmp_path))
     for shard_id in range(3):
-        _write_status(
+        write_status(
             shard_state_dir(shard_id, str(tmp_path)),
             ShardStatus(
                 status="running", retry_count=1, hostname="node", slurm_job_id="7"
@@ -172,6 +175,6 @@ def test_slurm_job_gone(monkeypatch, returncode, stdout, stderr, gone):
     def fake_run(args, **kwargs):
         return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 
-    monkeypatch.setattr(slurm_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(state_module.subprocess, "run", fake_run)
 
-    assert slurm_module.slurm_job_gone("42") == gone
+    assert state_module.slurm_job_gone("42") == gone

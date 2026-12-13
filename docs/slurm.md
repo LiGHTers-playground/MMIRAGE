@@ -112,7 +112,7 @@ This combines all `shard_<id>/` directories under `output_dir` into
 
 ## Shard ID resolution
 
-Each array task runs `python -m mmirage.shard_process --shard-id "$SLURM_ARRAY_TASK_ID"`,
+Each array task runs `python -m mmirage.runtime.shard_worker --shard-id "$SLURM_ARRAY_TASK_ID"`,
 so every task processes its own slice without anything in the YAML. A worker
 takes its shard id from, in order: `--shard-id`, the `SLURM_ARRAY_TASK_ID`
 environment variable, then `loading_params.shard_id`. The id used, and where it

@@ -4,11 +4,11 @@ import pytest
 from datasets import Dataset
 from fake_processor import FakeConfig, FakeOutputVar
 
-from mmirage.config.config import ProcessingParams
+from mmirage.config.schema import ProcessingParams
 from mmirage.core.process.mapper import MMIRAGEMapper
 from mmirage.core.process.variables import InputVar
 from mmirage.core.writer.renderer import TemplateRenderer
-from mmirage.shard_process import ERRORS_COLUMN, _map_split
+from mmirage.runtime.shard_worker import ERRORS_COLUMN, map_split
 
 TEXTS = ["row0", "row1", "row2", "bad", "row4", "row5", "row6", "row7", "row8", "r9"]
 
@@ -24,7 +24,7 @@ def _mapper(policy):
 
 def _run(policy, texts=TEXTS):
     mapper = _mapper(policy)
-    out = _map_split(
+    out = map_split(
         Dataset.from_dict({"text": texts, "extra": list(range(len(texts)))}),
         mapper=mapper,
         renderer=TemplateRenderer({"text": "{{ text }}", "n": "{{ n }}"}),
@@ -52,7 +52,7 @@ def test_keep_null_keeps_the_row_in_place_with_none_and_its_error():
 
     assert out["text"] == TEXTS
     assert out["extra"] == list(range(10))
-    assert out["n"][3] == "None"
+    assert out["n"][3] is None
     assert out[ERRORS_COLUMN][3] == "n: ValueError: bad row"
     assert out[ERRORS_COLUMN][0] == ""
     assert mapper.rows_errored == 1
@@ -98,3 +98,25 @@ def test_a_missing_input_key_fails_only_its_row():
 def test_bad_policy_values_are_rejected(field, value):
     with pytest.raises(ValueError, match=field):
         ProcessingParams(inputs=[], outputs=[], output_schema={}, **{field: value})
+
+
+def test_keep_null_renders_unread_inputs_as_null():
+    mapper = MMIRAGEMapper(
+        processor_configs=[],
+        input_vars=[
+            InputVar(name="first", key="first"),
+            InputVar(name="later", key="later"),
+        ],
+        output_vars=[],
+        on_row_error="keep_null",
+    )
+    out = map_split(
+        Dataset.from_dict({"first": [None], "later": ["value"]}),
+        mapper=mapper,
+        renderer=TemplateRenderer({"later": "{{ later }}"}),
+        image_base_path=None,
+        batch_size=1,
+        remove_columns=True,
+        desc="test",
+    )
+    assert out["later"] == [None]
