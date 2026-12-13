@@ -34,7 +34,7 @@ from mmirage.core.process.batch.provider_resolution import resolve_provider_conf
 from mmirage.core.process.batch.registry import BatchAdapterRegistry
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +262,7 @@ def main(argv: List[str] | None = None) -> int:
     """
     args = _build_arg_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
 
     try:
         return collect_batches(

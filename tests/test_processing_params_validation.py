@@ -6,7 +6,7 @@ import os
 import pytest
 import yaml
 
-from mmirage.config.utils import load_mmirage_config
+from mmirage.config.load import load_mmirage_config
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIGS_DIR = os.path.join(REPO_ROOT, "configs")

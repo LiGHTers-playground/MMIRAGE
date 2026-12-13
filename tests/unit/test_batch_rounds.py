@@ -8,15 +8,18 @@ import pytest
 import yaml
 from datasets import load_from_disk
 
-from mmirage import shard_process
 from mmirage.core.process.processors.batch_api.config import BatchApiOutputVar
 from mmirage.core.process.processors.custom.config import CustomOutputVar
 from mmirage.core.process.processors.filter.config import FilterStep
 from mmirage.core.process.processors.llm.config import LLMOutputVar
 from mmirage.core.process.variables import InputVar, VariableEnvironment
 from mmirage.runtime import rounds
+from mmirage.runtime import shard_worker as shard_process
 from mmirage.runtime.resume import parse_result
-from mmirage.shard_utils import read_status, shard_state_dir
+from mmirage.runtime.state import (
+    read_status,
+    shard_state_dir,
+)
 
 TEXT = InputVar(name="text", key="text")
 
@@ -163,13 +166,19 @@ def test_export_prompts_finishes_without_state_or_output(
     assert not (tmp_path / "out" / "shard_0").exists()
 
 
-def test_a_dry_run_refuses_a_shard_waiting_for_batches(
+def test_dry_run_refuses_to_replace_pending_batch_state(
     tmp_path, monkeypatch, unit_provider
 ):
-    config = write_config(tmp_path, ANSWER, {"a": "{{ answer }}"}, ["a"])
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
     run_shard(monkeypatch, config)
     status_path = tmp_path / "state" / "shard_0" / "status.json"
-    before = status_path.read_bytes()
+    before_status = status_path.read_bytes()
+    state_path = tmp_path / "out" / "state" / "shard_0"
+    before_state = {
+        path.relative_to(state_path): path.read_bytes()
+        for path in state_path.rglob("*")
+        if path.is_file()
+    }
     monkeypatch.setattr(
         sys,
         "argv",
@@ -183,12 +192,51 @@ def test_a_dry_run_refuses_a_shard_waiting_for_batches(
             str(tmp_path / "prompts.jsonl"),
         ],
     )
-
-    with pytest.raises(RuntimeError, match="waits for provider batches"):
+    with pytest.raises(RuntimeError, match="waits for provider batches.*mmirage merge"):
         shard_process.main()
+    assert status_path.read_bytes() == before_status
+    assert {
+        path.relative_to(state_path): path.read_bytes()
+        for path in state_path.rglob("*")
+        if path.is_file()
+    } == before_state
+    assert not list(tmp_path.glob("prompts.*.jsonl"))
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == ["answer"]
 
-    assert status_path.read_bytes() == before
-    assert (tmp_path / "out" / "state" / "shard_0").exists()
+
+def test_dry_run_preserves_previous_output_and_cannot_merge(
+    tmp_path, monkeypatch, unit_provider
+):
+    from mmirage.cli_utils.status import check_failed_shards, status_exit_code
+    from mmirage.config.load import load_mmirage_config
+    from mmirage.runtime.merge import merge_from_config
+
+    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    run_shard(monkeypatch, config)
+    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
+    output = tmp_path / "out" / "shard_0"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "shard_process",
+            "--config",
+            config,
+            "--shard-id",
+            "0",
+            "--export-prompts",
+            str(tmp_path / "prompts.jsonl"),
+        ],
+    )
+    shard_process.main()
+    assert load_from_disk(str(output))["a"] == ["answer"]
+    cfg = load_mmirage_config(config)
+    failed, summary = check_failed_shards(cfg)
+    assert not failed and summary.dry_run == 1
+    assert status_exit_code(failed, summary) == 0
+    with pytest.raises(RuntimeError, match=r"0 \(dry_run\)"):
+        merge_from_config(cfg)
 
 
 class FakeProvider:
@@ -222,7 +270,7 @@ class FakeProvider:
 
 
 def merge(tmp_path, monkeypatch, config_path, answer, **kwargs):
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
     from mmirage.runtime.resume import resume_batches
 
     # Only the collector's lookups: a later round still submits through the
@@ -240,7 +288,7 @@ SCHEMA = {"q": "{{ text }}", "a": "{{ answer }}"}
 def test_named_batch_processors_resume_with_their_own_config(
     tmp_path, monkeypatch, unit_provider
 ):
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
     from mmirage.runtime.resume import resume_batches
 
     outputs = [
@@ -322,7 +370,7 @@ def test_resume_crash_before_status_keeps_state_and_allows_retry(
         def crash(*args, **kwargs):
             raise RuntimeError("crash before status")
 
-        patch.setattr(resume, "_mark_success", crash)
+        patch.setattr(resume, "mark_success", crash)
         with pytest.raises(RuntimeError, match="crash before status"):
             merge(tmp_path, patch, config, lambda row, output: "answer")
     assert state.exists()
@@ -373,7 +421,7 @@ def test_next_round_crash_keeps_previous_round_state(
         def crash(*args, **kwargs):
             raise RuntimeError("crash before status")
 
-        patch.setattr(resume, "_mark_success", crash)
+        patch.setattr(resume, "mark_success", crash)
         with pytest.raises(RuntimeError, match="crash before status"):
             merge(tmp_path, patch, config, lambda row, output: "answer")
     assert state.exists()
@@ -451,7 +499,7 @@ def test_resume_no_receipts_still_checks_missing_results(
 
 
 def test_rerun_uses_only_its_own_receipts(tmp_path, monkeypatch, unit_provider):
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
     from mmirage.runtime.resume import resume_batches
 
     config = write_config(tmp_path, ANSWER, SCHEMA, ["old"])
@@ -564,7 +612,7 @@ def test_two_datasets_by_two_shards_through_mmirage_merge(
     tmp_path, monkeypatch, unit_provider
 ):
     from mmirage import cli
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
 
     config = write_config(tmp_path, ANSWER, SCHEMA, ["a", "b", "c", "d"])
     raw = yaml.safe_load(open(config))
@@ -606,7 +654,7 @@ def test_run_with_merge_true_leaves_batch_shards_for_mmirage_merge(
     tmp_path, monkeypatch, unit_provider
 ):
     from mmirage import cli
-    from mmirage.config.utils import load_mmirage_config
+    from mmirage.config.load import load_mmirage_config
 
     config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
     cfg = load_mmirage_config(config)
@@ -666,19 +714,13 @@ def test_batch_then_custom_then_batch_takes_two_rounds(
     assert read_status(state_dir).status == "success"
 
 
-def test_dry_run_refuses_to_replace_pending_batch_state(
+def test_a_dry_run_refuses_a_shard_waiting_for_batches(
     tmp_path, monkeypatch, unit_provider
 ):
-    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
+    config = write_config(tmp_path, ANSWER, {"a": "{{ answer }}"}, ["a"])
     run_shard(monkeypatch, config)
     status_path = tmp_path / "state" / "shard_0" / "status.json"
-    before_status = status_path.read_bytes()
-    state_path = tmp_path / "out" / "state" / "shard_0"
-    before_state = {
-        path.relative_to(state_path): path.read_bytes()
-        for path in state_path.rglob("*")
-        if path.is_file()
-    }
+    before = status_path.read_bytes()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -692,48 +734,9 @@ def test_dry_run_refuses_to_replace_pending_batch_state(
             str(tmp_path / "prompts.jsonl"),
         ],
     )
-    with pytest.raises(RuntimeError, match="waits for provider batches.*mmirage merge"):
+
+    with pytest.raises(RuntimeError, match="waits for provider batches"):
         shard_process.main()
-    assert status_path.read_bytes() == before_status
-    assert {
-        path.relative_to(state_path): path.read_bytes()
-        for path in state_path.rglob("*")
-        if path.is_file()
-    } == before_state
-    assert not list(tmp_path.glob("prompts.*.jsonl"))
-    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
-    assert load_from_disk(str(tmp_path / "out" / "shard_0"))["a"] == ["answer"]
 
-
-def test_dry_run_preserves_previous_output_and_cannot_merge(
-    tmp_path, monkeypatch, unit_provider
-):
-    from mmirage.cli_utils.status import check_failed_shards, status_exit_code
-    from mmirage.config.utils import load_mmirage_config
-    from mmirage.merge_shards import merge_from_config
-
-    config = write_config(tmp_path, ANSWER, SCHEMA, ["a"])
-    run_shard(monkeypatch, config)
-    assert merge(tmp_path, monkeypatch, config, lambda row, output: "answer")
-    output = tmp_path / "out" / "shard_0"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "shard_process",
-            "--config",
-            config,
-            "--shard-id",
-            "0",
-            "--export-prompts",
-            str(tmp_path / "prompts.jsonl"),
-        ],
-    )
-    shard_process.main()
-    assert load_from_disk(str(output))["a"] == ["answer"]
-    cfg = load_mmirage_config(config)
-    failed, summary = check_failed_shards(cfg)
-    assert not failed and summary.dry_run == 1
-    assert status_exit_code(failed, summary) == 0
-    with pytest.raises(RuntimeError, match=r"0 \(dry_run\)"):
-        merge_from_config(cfg)
+    assert status_path.read_bytes() == before
+    assert (tmp_path / "out" / "state" / "shard_0").exists()

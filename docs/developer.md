@@ -113,7 +113,7 @@ pyright also runs in CI on every pull request. Known type errors are silenced li
 1. Create a file under `src/mmirage/core/loader/`.
 2. Define a `@dataclass` config inheriting from `BaseDataLoaderConfig` with `type = "your_type"`.
 3. Implement `BaseDataLoader` and decorate the class with `@DataLoaderRegistry.register("your_type", YourConfig)`.
-4. Import the new module in `src/mmirage/config/utils.py` under the "Register built-in processors/loaders" comment.
+4. Import the new module in `src/mmirage/config/load.py` under the "Register built-in processors/loaders" comment.
 
 Example skeleton:
 
@@ -145,7 +145,7 @@ class MyLoader(BaseDataLoader[MyLoaderConfig]):
 1. Create a directory under `src/mmirage/core/process/processors/yourname/`.
 2. Define a config dataclass inheriting from `BaseProcessorConfig` and an `OutputVar` subclass.
 3. Implement `BaseProcessor` and register with `@ProcessorRegistry.register("yourname", YourConfig, YourOutputVar)`. In the config module, also call `ProcessorRegistry.register_types("yourname", YourConfig, YourOutputVar)`, so that loading a YAML never imports the implementation.
-4. Import the config module in `src/mmirage/config/utils.py`.
+4. Import the config module in `src/mmirage/config/load.py`.
 
 A processor is built as `YourProcessor(config, context)`. `context` is a `ProcessorContext` shared by every processor of the worker: `shard_id`, a short `run_id` for naming the files of one run, and `export_prompts_path` (the `--export-prompts` value). Only `batch_process_sample` is required; override the optional hooks you need:
 
@@ -194,9 +194,9 @@ sphinx-build -b html -j auto . _build/html --keep-going
 |---|---|---|
 | `HF_TOKEN` | HuggingFace hub | Access token for gated/private models |
 | `HF_HOME` | HuggingFace hub | Local cache directory |
-| `SLURM_ARRAY_TASK_ID` | `mmirage.shard_process` | Shard id when `--shard-id` is not given |
+| `SLURM_ARRAY_TASK_ID` | `mmirage.runtime.shard_worker` | Shard id when `--shard-id` is not given |
 | `SLURM_GPUS_ON_NODE` | `SGLangServerArgs` | Auto-populates `tp_size` when not set |
-| `MMIRAGE_COLLECT_STATS` | `shard_process` | Set to `1` to enable GPU/throughput benchmarking |
+| `MMIRAGE_COLLECT_STATS` | `mmirage.runtime.shard_worker` | Set to `1` to enable GPU/throughput benchmarking |
 | `PYTHONPATH` | SLURM scripts | Injected by the generated sbatch script to point at `src/` |
 
 ---

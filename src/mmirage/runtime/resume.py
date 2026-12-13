@@ -28,22 +28,31 @@ from mmirage.core.process.processors.batch_api.config import BatchApiOutputVar
 from mmirage.core.process.variables import VariableEnvironment
 from mmirage.core.writer.renderer import TemplateRenderer
 from mmirage.runtime import rounds
+from mmirage.runtime.datasets_io import (
+    cleanup_old_shard_data,
+    count_rows,
+    dataset_out_dir,
+    drop_empty_splits,
+    save_atomic,
+)
 from mmirage.runtime.services import collect_services, running_services
-from mmirage.shard_utils import (
+from mmirage.runtime.shard_worker import (
+    cast_image_columns,
+    image_path_schema_cols,
+    map_split,
+)
+from mmirage.runtime.state import (
     AWAITING_BATCH,
-    ShardStats,
-    _cleanup_old_shard_data,
-    _count_rows,
-    _dataset_out_dir,
-    _drop_empty_splits,
-    _mark_success,
-    _save_dataset_atomic,
+    mark_success,
     read_status,
     shard_state_dir,
 )
+from mmirage.runtime.stats import (
+    ShardStats,
+)
 
 if TYPE_CHECKING:
-    from mmirage.config.config import MMirageConfig
+    from mmirage.config.schema import MMirageConfig
 
 logger = logging.getLogger(__name__)
 
@@ -240,14 +249,7 @@ def _resume_shard(
     by_name = {o.name: o for o in outputs if isinstance(o, BatchApiOutputVar)}
     usage = {"input_tokens": 0, "output_tokens": 0}
 
-    # Imported here: shard_process imports this package's rounds module.
-    from mmirage.shard_process import (
-        _cast_image_columns,
-        _image_path_schema_cols,
-        _map_split,
-    )
-
-    image_cols = _image_path_schema_cols(outputs, params.output_schema, renderer)
+    image_cols = image_path_schema_cols(outputs, params.output_schema, renderer)
 
     try:
         saved: List[Tuple[Any, Optional[Any]]] = []
@@ -270,7 +272,7 @@ def _resume_shard(
                             break
                     return env
 
-                processed[split] = _map_split(
+                processed[split] = map_split(
                     state,
                     mapper=mapper,
                     renderer=renderer,
@@ -287,7 +289,7 @@ def _resume_shard(
                 saved.append((ds_config, None))
                 continue
             ds = processed[""] if list(processed) == [""] else DatasetDict(processed)
-            saved.append((ds_config, _drop_empty_splits(ds)))
+            saved.append((ds_config, drop_empty_splits(ds)))
         mapper.finalize_processors()
         mapper.check_filter_errors()
         mapper.check_row_errors(previous.rows_processed or 0, params.max_row_error_rate)
@@ -295,19 +297,19 @@ def _resume_shard(
         mapper.shutdown()
 
     for ds_config, ds in saved:
-        out_dir = _dataset_out_dir(shard_id, ds_config)
+        out_dir = dataset_out_dir(shard_id, ds_config)
         if next_pending:
             if ds is not None:
-                _save_dataset_atomic(
+                save_atomic(
                     ds, rounds.state_dir(ds_config.output_dir, shard_id, context.run_id)
                 )
             continue
         if ds is None:
-            _cleanup_old_shard_data(out_dir)
+            cleanup_old_shard_data(out_dir)
         else:
             if image_cols and params.cast_images:
-                ds = _cast_image_columns(ds, image_cols)
-            _save_dataset_atomic(ds, out_dir)
+                ds = cast_image_columns(ds, image_cols)
+            save_atomic(ds, out_dir)
 
     stats = previous
     stats.rows_filtered = (stats.rows_filtered or 0) + mapper.total_rows_filtered()
@@ -325,7 +327,7 @@ def _resume_shard(
     # runtime_seconds stays the first round's: the wait for the provider and
     # the resume are not shard processing time.
     if next_pending:
-        _mark_success(
+        mark_success(
             state_dir,
             stats,
             awaiting={
@@ -337,20 +339,20 @@ def _resume_shard(
             },
         )
         for ds_config, _ in saved:
-            _cleanup_old_shard_data(
+            cleanup_old_shard_data(
                 rounds.state_dir(
                     ds_config.output_dir, shard_id, status.awaiting.get("state_run_id")
                 )
             )
         logger.info(f"Shard {shard_id} submitted {next_pending}; merge again once done")
         return False
-    stats.rows_written = sum(_count_rows(ds) for _, ds in saved if ds is not None)
+    stats.rows_written = sum(count_rows(ds) for _, ds in saved if ds is not None)
     stats.rows_written_by_dataset = [
-        _count_rows(ds) if ds is not None else 0 for _, ds in saved
+        count_rows(ds) if ds is not None else 0 for _, ds in saved
     ]
-    _mark_success(state_dir, stats)
+    mark_success(state_dir, stats)
     for ds_config, _ in saved:
-        _cleanup_old_shard_data(
+        cleanup_old_shard_data(
             rounds.state_dir(
                 ds_config.output_dir, shard_id, status.awaiting.get("state_run_id")
             )
