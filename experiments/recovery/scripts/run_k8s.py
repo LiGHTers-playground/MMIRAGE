@@ -115,7 +115,6 @@ def runtime_env(shared_root: str, condition: str, rep: int) -> Dict[str, str]:
         "MMIRAGE_RECOVERY_INPUT_JSONL": str(Path(shared_root) / "data" / "ultrachat_200k" / "subset.jsonl"),
         "MMIRAGE_RECOVERY_STATE_DIR": str(rd / "state"),
         "MMIRAGE_RECOVERY_OUTPUT_DIR": str(rd / "output"),
-        "HF_HOME": str(Path(shared_root) / "hf"),
     }
 
 
