@@ -20,7 +20,7 @@ experiments:
     total_shards: 16
     max_active_shards: 4
     mmirage_conditions: [baseline, fail_1, fail_4]
-    native_frameworks: [raw_sglang, datatrove, nemo_curator, distilabel, ray_data_llm]
+    native_frameworks: [raw_sglang, datatrove, nemo_curator, ray_data_llm]
     native_conditions: [fail_1, fail_4]
     kill_after_seconds: 30
     temperature: 0.0

@@ -13,7 +13,6 @@ export TOKENIZERS_PARALLELISM=false
 export HF_HOME="${HF_HOME:-$MMIRAGE_RECOVERY_ROOT/hf}"
 DATATROVE_PYTHON="${MMIRAGE_DATATROVE_PYTHON:-$REPO_ROOT/.venv-datatrove/bin/python}"
 NEMO_PYTHON="${MMIRAGE_NEMO_CURATOR_PYTHON:-$REPO_ROOT/.venv-nemo_curator/bin/python}"
-DISTILABEL_PYTHON="${MMIRAGE_DISTILABEL_PYTHON:-$REPO_ROOT/.venv-distilabel/bin/python}"
 RAY_PYTHON="${MMIRAGE_RAY_DATA_LLM_PYTHON:-$REPO_ROOT/.venv-ray_data_llm/bin/python}"
 
 if [[ -z "${HF_TOKEN:-}" ]]; then
@@ -26,7 +25,6 @@ command -v mmirage >/dev/null 2>&1 || { echo "FATAL: mmirage CLI is not on PATH.
 check_env() { local label="$1" python_bin="$2" import_code="$3"; [[ -x "$python_bin" ]] || { echo "FATAL: $label interpreter not executable: $python_bin" >&2; exit 1; }; "$python_bin" -c "$import_code" >/dev/null 2>&1 || { echo "FATAL: $label imports failed: $import_code" >&2; exit 1; }; }
 check_env "DataTrove" "$DATATROVE_PYTHON" 'import datatrove, vllm'
 check_env "NeMo Curator" "$NEMO_PYTHON" 'import nemo_curator, vllm'
-check_env "Distilabel" "$DISTILABEL_PYTHON" 'import distilabel, vllm'
 check_env "Ray Data LLM" "$RAY_PYTHON" 'import ray, vllm'
 GPU_INFO="$(nvidia-smi --query-gpu=index,name,uuid,memory.total --format=csv,noheader 2>&1)" || { echo "FATAL: nvidia-smi failed." >&2; exit 1; }
 echo "$GPU_INFO"
@@ -45,11 +43,9 @@ EOF
 chmod +x "$dest"; }
 make_python_wrapper "$DATATROVE_PYTHON" "$WRAPPER_DIR/datatrove-python"
 make_python_wrapper "$NEMO_PYTHON" "$WRAPPER_DIR/nemo-python"
-make_python_wrapper "$DISTILABEL_PYTHON" "$WRAPPER_DIR/distilabel-python"
 make_python_wrapper "$RAY_PYTHON" "$WRAPPER_DIR/ray-python"
 export MMIRAGE_DATATROVE_PYTHON="$WRAPPER_DIR/datatrove-python"
 export MMIRAGE_NEMO_CURATOR_PYTHON="$WRAPPER_DIR/nemo-python"
-export MMIRAGE_DISTILABEL_PYTHON="$WRAPPER_DIR/distilabel-python"
 export MMIRAGE_RAY_DATA_LLM_PYTHON="$WRAPPER_DIR/ray-python"
 
 ORCH="$REPO_ROOT/experiments/publication/orchestrate.py"

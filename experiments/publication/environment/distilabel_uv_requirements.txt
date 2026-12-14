@@ -1,5 +1,0 @@
-distilabel==1.5.3
-vllm==0.23.0
-datasets
-pandas
-pyarrow

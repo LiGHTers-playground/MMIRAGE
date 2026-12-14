@@ -62,11 +62,6 @@ frameworks:
     native_backend: NeMo Curator/Data Designer executor
     environment: experiments/shard_recovery/environment/nemo_curator_uv_requirements.txt
     boundary: Retry equivalence is measured at the benchmark shard-marker level unless native Curator APIs expose identical shard state.
-  distilabel:
-    useful_for: declarative_text_generation_pipeline_recovery
-    native_backend: Distilabel native pipeline with local vLLM-backed LLM task
-    environment: experiments/shard_recovery/environment/distilabel_uv_requirements.txt
-    boundary: Distilabel does not define MMIRAGE shard state; the harness supplies shard completion markers.
   ray_data_llm:
     useful_for: distributed_dataset_execution_and_actor_retry
     native_backend: Ray Data LLM native processor with vLLM engine processor where available

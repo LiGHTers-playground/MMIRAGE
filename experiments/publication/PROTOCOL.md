@@ -25,7 +25,7 @@ The Direct SGLang condition is a complete runner/path comparison. It is not the 
 
 Hardware: four H100 GPUs. Workload: 4,000 records partitioned into 16 deterministic logical shards, with at most four active shards. Model: `Qwen/Qwen3-4B`. Temperature: 0. Maximum new tokens: 256. MMIRAGE batch size: 64. Native concurrency: 64.
 
-MMIRAGE conditions: baseline, one failed shard, four failed shards. Native frameworks: Direct SGLang, DataTrove, NeMo Curator, Distilabel and Ray Data LLM, each with one-failure and four-failure conditions. Failure injection occurs 30 seconds after the designated worker reaches the running phase. Native execution uses the publication cleanup wrapper to terminate orphaned vLLM engine cores before later waves.
+MMIRAGE conditions: baseline, one failed shard, four failed shards. Native frameworks: Direct SGLang, DataTrove, NeMo Curator and Ray Data LLM, each with one-failure and four-failure conditions. Failure injection occurs 30 seconds after the designated worker reaches the running phase. Native execution uses the publication cleanup wrapper to terminate orphaned vLLM engine cores before later waves.
 
 Cross-framework interpretation should prioritize completed-shard reuse, recomputed work, and final output validity. Absolute recovery wall time is not a framework-native recovery comparison because a common external relaunch controller is used and the fixed failure time does not correspond to identical useful-work progress across frameworks.
 

@@ -88,7 +88,7 @@ def recovery_count(shared: Path) -> int:
         for rep in range(1, 4):
             if nonempty_dir(shared / "runs" / condition / f"rep_{rep:02d}" / "merged"):
                 done += 1
-    for framework in ("raw_sglang", "datatrove", "nemo_curator", "distilabel", "ray_data_llm"):
+    for framework in ("raw_sglang", "datatrove", "nemo_curator", "ray_data_llm"):
         for condition in ("fail_1", "fail_4"):
             for rep in range(1, 4):
                 summary = shared / "native_competitors" / framework / condition / f"rep_{rep:02d}" / "summary.json"

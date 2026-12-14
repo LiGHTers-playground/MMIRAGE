@@ -7,7 +7,6 @@ The publication suite uses separate Python environments because the native compe
 | main MMIRAGE environment (`uv pip install -e ".[gpu]" matplotlib`) | MMIRAGE, SGLang, workload preparation, orchestration, plots |
 | `.venv-datatrove` | DataTrove runner |
 | `.venv-nemo_curator` | NeMo Curator runner |
-| `.venv-distilabel` | Distilabel recovery runner |
 | `.venv-ray_data_llm` | Ray Data LLM recovery runner |
 
 The publication drivers use the following overrides when non-default interpreter locations are required:
@@ -15,7 +14,6 @@ The publication drivers use the following overrides when non-default interpreter
 ```text
 MMIRAGE_DATATROVE_PYTHON
 MMIRAGE_NEMO_CURATOR_PYTHON
-MMIRAGE_DISTILABEL_PYTHON
 MMIRAGE_RAY_DATA_LLM_PYTHON
 ```
 

@@ -34,7 +34,7 @@ VLM = EXPERIMENTS / "vlm_enrichment"
 MODEL = "Qwen/Qwen3-4B"
 VLM_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
 SCALING_FRAMEWORKS = ["mmirage", "raw_sglang", "datatrove", "nemo_curator"]
-RECOVERY_FRAMEWORKS = ["raw_sglang", "datatrove", "nemo_curator", "distilabel", "ray_data_llm"]
+RECOVERY_FRAMEWORKS = ["raw_sglang", "datatrove", "nemo_curator", "ray_data_llm"]
 RECOVERY_MMIRAGE_CONDITIONS = ["baseline", "fail_1", "fail_4"]
 RECOVERY_NATIVE_CONDITIONS = ["fail_1", "fail_4"]
 
@@ -90,7 +90,6 @@ def _native_python(framework: str) -> str:
     return _python({
         "datatrove": "MMIRAGE_DATATROVE_PYTHON",
         "nemo_curator": "MMIRAGE_NEMO_CURATOR_PYTHON",
-        "distilabel": "MMIRAGE_DISTILABEL_PYTHON",
         "ray_data_llm": "MMIRAGE_RAY_DATA_LLM_PYTHON",
     }.get(framework))
 

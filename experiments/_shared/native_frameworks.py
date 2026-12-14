@@ -5,7 +5,7 @@ and writes the same contract JSONL (one line per row, in input order) with the
 required fields filled in. Statistics are returned in a dict matching the
 MMIRAGE shard status schema so existing aggregators can consume them.
 
-The DataTrove, Distilabel, Ray Data LLM, and raw SGLang paths execute the
+The DataTrove, Ray Data LLM, and raw SGLang paths execute the
 framework's own inference machinery (a framework-managed vLLM/SGLang engine per
 shard worker). The NeMo Curator path runs a genuine ``nemo_curator.pipeline``
 with the framework's ``OpenAIClient`` against a locally spawned vLLM server.
@@ -33,34 +33,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _ACTIVE_SERVERS: list[subprocess.Popen] = []
 _HANDLER_INSTALLED = False
-
-
-def _SamplingParamsCompat(base: type) -> type:
-    """Build a drop-in replacement for ``vllm.SamplingParams``.
-
-    distilabel 1.5.3 always passes ``logits_processors`` to ``SamplingParams``,
-    but modern vLLM removed that field. The class is an msgspec ``Struct`` so it
-    cannot be subclassed, and no structured output is used here, so dropping the
-    kwarg is behaviour-neutral. The replacement is a plain class whose ``__new__``
-    pops the kwarg and returns a real instance; a metaclass ``__getattr__``
-    forwards class-level access (e.g. ``SamplingParams.for_sampler_warmup()``) to
-    the real class, and because it is a class, runtime unions such as
-    ``SamplingParams | PoolingParams`` keep working.
-    """
-
-    class _CompatMeta(type):
-        def __getattr__(cls, name):
-            return getattr(base, name)
-
-    class _Compat(metaclass=_CompatMeta):
-        __module__ = base.__module__
-
-        def __new__(cls, *args, **kwargs):
-            kwargs.pop("logits_processors", None)
-            return base(*args, **kwargs)
-
-    _Compat.__name__ = base.__name__
-    return _Compat
 
 
 def _install_server_cleanup_handler() -> None:
@@ -346,122 +318,6 @@ def run_datatrove(
     return stats
 
 
-def run_distilabel(
-    rows: list[dict[str, Any]],
-    model: str,
-    temperature: float,
-    max_new_tokens: int,
-    concurrency: int,
-    output_path: Path,
-    log_path: Optional[Path] = None,
-    prompt_style: str = "rewrite",
-    id_field: str = "stable_id",
-) -> dict[str, Any]:
-    """Distilabel pipeline with a native local vLLM-backed LLM task.
-
-    distilabel 1.5.3 was written for older vLLM, so four compatibility knobs
-    are required for it to run against the pinned modern vLLM:
-
-    * ``template="{{ prompt }}"``: distilabel's default template expects an
-      ``instruction`` column, so with ``columns=["prompt"]`` it raises a
-      ``DistilabelUserError``.
-    * ``use_cache=False``: a stale distilabel execution cache returns empty
-      rows instead of re-running the pipeline.
-    * ``gpu_memory_utilization=0.85``: 0.92's reservation (~73 GiB) does not
-      leave enough KV-cache headroom for the 40 960-token Qwen3-4B context
-      when several engines share a node.
-    * ``_SamplingParamsCompat``: distilabel always passes ``logits_processors``,
-      which modern vLLM (msgspec ``Struct``) removed; the shim pops it.
-    * ``disable_cuda_device_placement``: distilabel's default ``cuda_devices=
-      "auto"`` queries *all* physical GPUs via pynvml and then *overwrites*
-      ``CUDA_VISIBLE_DEVICES`` with its own choice, ignoring the orchestrator's
-      per-worker GPU assignment and colliding concurrent engines on the same
-      physical GPU. Disabling it makes vLLM honour the launching env instead.
-
-    ``cache_dir`` is derived from the shard output path (and wiped on every
-    call) because distilabel hashes the pipeline definition, not the dataset:
-    without per-worker isolation, concurrent shard workers on the same host
-    race on one shared execution cache and pollute each other's leaf datasets
-    with neighbour-shard rows, so shard output validation never converges.
-    """
-    import vllm
-    from datasets import Dataset, DatasetDict
-    from distilabel.llms import vLLM
-    from distilabel.pipeline import Pipeline
-    from distilabel.steps.tasks import TextGeneration
-
-    _SamplingParams = vllm.SamplingParams
-    try:
-        _SamplingParams(temperature=0.0, max_tokens=1, logits_processors=[])
-    except TypeError:
-        vllm.SamplingParams = _SamplingParamsCompat(_SamplingParams)
-
-    records = []
-    for row in rows:
-        records.append(
-            {
-                "prompt": build_prompt(row["prompt_text"], prompt_style),
-                id_field: row[id_field],
-                "source_index": row["source_index"],
-                "prompt_sha256": row.get("prompt_sha256"),
-                "prompt_text": row["prompt_text"],
-            }
-        )
-    dataset = Dataset.from_list(records)
-    tokenizer = _tokenizer(model)
-    input_tokens = sum(len(tokenizer.encode(record["prompt"])) for record in records)
-    started = time.perf_counter()
-    cache_dir = output_path.parent / "distilabel_cache"
-    if cache_dir.exists():
-        shutil.rmtree(cache_dir)
-    with Pipeline(cache_dir=cache_dir) as pipeline:
-        step = TextGeneration(
-            llm=vLLM(
-                model=model,
-                trust_remote_code=True,
-                extra_kwargs={"gpu_memory_utilization": 0.85},
-                disable_cuda_device_placement=True,
-            ),
-            columns=["prompt"],
-            template="{{ prompt }}",
-            output_mappings={"generation": "answer"},
-        )
-    distiset = pipeline.run(
-        dataset=dataset,
-        use_cache=False,
-        parameters={
-            step.name: {
-                "llm": {"generation_kwargs": {"temperature": temperature, "max_new_tokens": max_new_tokens}},
-                "input_batch_size": max(1, concurrency),
-            }
-        },
-    )
-    split_name = next(iter(distiset.keys()))
-    leaf_dataset = distiset[split_name]
-    if isinstance(leaf_dataset, DatasetDict):
-        output_rows = []
-        for split_dataset in leaf_dataset.values():
-            output_rows.extend(split_dataset.to_list())
-    else:
-        output_rows = leaf_dataset.to_list()
-    output_rows = [
-        {
-            id_field: item[id_field],
-            "source_index": item["source_index"],
-            "prompt_sha256": item.get("prompt_sha256"),
-            "prompt_text": item["prompt_text"],
-            "answer": item.get("answer", "") or "",
-        }
-        for item in output_rows
-    ]
-    output_rows.sort(key=lambda item: int(item["source_index"]))
-    runtime = time.perf_counter() - started
-    output_tokens = sum(len(tokenizer.encode(item["answer"])) for item in output_rows)
-    stats = _runner_stats(rows, input_tokens, output_tokens, 0.0, runtime)
-    _write_output(output_path, output_rows)
-    return stats
-
-
 def run_ray_data_llm(
     rows: list[dict[str, Any]],
     model: str,
@@ -639,7 +495,6 @@ def run_nemo_curator(
 FRAMEWORK_RUNNERS: dict[str, Callable[..., dict[str, Any]]] = {
     "raw_sglang": run_raw_sglang,
     "datatrove": run_datatrove,
-    "distilabel": run_distilabel,
     "ray_data_llm": run_ray_data_llm,
     "nemo_curator": run_nemo_curator,
 }

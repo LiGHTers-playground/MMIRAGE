@@ -35,7 +35,6 @@ if str(PROJECT_ROOT) not in sys.path:
 FRAMEWORK_BACKENDS = {
     "datatrove": "DataTrove InferenceRunner with native vLLM backend",
     "nemo_curator": "NeMo Curator native pipeline with local vLLM server",
-    "distilabel": "Distilabel native pipeline with local vLLM task",
     "ray_data_llm": "Ray Data LLM native processor with vLLM engine",
     "raw_sglang": "direct SGLang engine/client baseline",
 }

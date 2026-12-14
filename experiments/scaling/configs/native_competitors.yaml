@@ -72,19 +72,6 @@ frameworks:
       --visible-gpus {visible_gpus}
       --repetitions {repetitions}
       --model Qwen/Qwen3-4B
-  distilabel:
-    useful_for: declarative_text_generation_pipelines
-    native_backend: Distilabel pipeline with local vLLM-backed LLM task
-    environment: experiments/single_node_h100_scaling/environment/distilabel_uv_requirements.txt
-    output_dir: experiments/single_node_h100_scaling/results/native_competitors/distilabel
-    command_template: >-
-      {python} experiments/single_node_h100_scaling/scripts/run_distilabel_scaling.py
-      --workload-jsonl {workload_jsonl}
-      --output-root {output_root}/distilabel
-      --gpu-count {gpu_count}
-      --visible-gpus {visible_gpus}
-      --repetitions {repetitions}
-      --model Qwen/Qwen3-4B
   ray_data_llm:
     useful_for: distributed_dataset_execution_and_llm_batching
     native_backend: Ray Data LLM processor with vLLM engine processor where available

@@ -41,7 +41,7 @@ CONDITION_FAILURE_SHARDS = {
     "fail_1": [3],
     "fail_4": [1, 5, 9, 13],
 }
-FRAMEWORKS = {"datatrove", "nemo_curator", "distilabel", "ray_data_llm", "raw_sglang"}
+FRAMEWORKS = {"datatrove", "nemo_curator", "ray_data_llm", "raw_sglang"}
 TOTAL_SHARDS = 16
 
 
