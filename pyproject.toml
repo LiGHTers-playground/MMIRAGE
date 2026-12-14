@@ -42,7 +42,6 @@ dependencies = [
 [project.optional-dependencies]
 gpu = [
   "sglang==0.5.10",
-  "sgl-kernel==0.3.21",
   "xgrammar==0.1.32",
   "compressed-tensors==0.15.0.1",
   # sglang 0.5.10 only requires flash-attn-4>=4.0.0b4 and cutlass-dsl>=4.6.2,
