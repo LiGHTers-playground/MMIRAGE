@@ -26,6 +26,8 @@ loading_params:
   batch_size: 128
 
 processing_params:
+  # Benchmark runs: any failed row fails the shard, so row counts stay exact.
+  on_row_error: fail
   inputs:
     - name: mmirage_id
       key: mmirage_id

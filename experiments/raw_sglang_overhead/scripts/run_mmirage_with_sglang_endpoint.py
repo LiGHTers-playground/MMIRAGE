@@ -114,7 +114,7 @@ def main() -> None:
     args = parse_args()
     patch_sglang_engine()
 
-    from mmirage.shard_process import main as shard_main
+    from mmirage.runtime.shard_worker import main as shard_main
 
     os.environ["MMIRAGE_COLLECT_STATS"] = "1"
     started = time.monotonic()
@@ -122,7 +122,7 @@ def main() -> None:
     returncode = 0
     try:
         sys.argv = [
-            "mmirage.shard_process",
+            "mmirage.runtime.shard_worker",
             "--config",
             str(Path(args.config).resolve()),
         ]

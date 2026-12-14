@@ -22,8 +22,8 @@ DEFAULT_CONTAINER_REPO = Path("/workspace/MMIRAGE")
 DEFAULT_SHARED_ROOT = "/workspace/mmirage-recovery"
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from mmirage.cli_utils.status import collect_bench_stats  # noqa: E402
-from mmirage.config.utils import load_mmirage_config  # noqa: E402
+from mmirage.config.load import load_mmirage_config  # noqa: E402
+from mmirage.runtime.stats import aggregate_bench_stats  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -213,7 +213,7 @@ def summarize_run(shared_root: str, config: str, condition: str, rep: int, basel
     old = os.environ.copy()
     os.environ.update(env)
     try:
-        stats = collect_bench_stats(cfg)
+        stats = aggregate_bench_stats(cfg)
     finally:
         os.environ.clear()
         os.environ.update(old)

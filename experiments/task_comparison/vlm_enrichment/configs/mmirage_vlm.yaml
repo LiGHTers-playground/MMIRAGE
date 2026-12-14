@@ -33,11 +33,15 @@ loading_params:
   batch_size: ${MMIRAGE_VLM_BATCH_SIZE}
 
 processing_params:
+  # Benchmark runs: any failed row fails the shard, so row counts stay exact.
+  on_row_error: fail
   inputs:
     - name: original_caption
       key: caption
     - name: sample_id
       key: id
+    - name: source_index
+      key: source_index
     - name: medical_image
       key: image_path
       type: image

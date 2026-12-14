@@ -50,8 +50,8 @@ DEFAULT_GPU_IDS = "0,1,2,3"
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from mmirage.cli_utils.status import check_failed_shards, status_exit_code  # noqa: E402
-from mmirage.config.utils import load_mmirage_config  # noqa: E402
-from mmirage.shard_utils import read_status, shard_state_dir  # noqa: E402
+from mmirage.config.load import load_mmirage_config  # noqa: E402
+from mmirage.runtime.state import read_status, shard_state_dir  # noqa: E402
 
 POD_ENTRYPOINT = EXPERIMENT_DIR / "scripts" / "run_pod.py"
 

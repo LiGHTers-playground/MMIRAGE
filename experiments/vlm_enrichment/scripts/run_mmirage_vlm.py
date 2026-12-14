@@ -221,7 +221,7 @@ def launch_shards(
         )
         config_path = configs_dir / f"shard_{shard_id}.yaml"
         write_mmirage_config(config_path, shard_config)
-        command = [sys.executable, "-m", "mmirage.shard_process", "--config", str(config_path)]
+        command = [sys.executable, "-m", "mmirage.runtime.shard_worker", "--config", str(config_path), "--shard-id", str(shard_id)]
         commands.append({"shard_id": shard_id, "gpu_id": gpu_id, "command": command, "config": str(config_path)})
 
     if dry_run:

@@ -26,6 +26,8 @@ loading_params:
   batch_size: 1000
 
 processing_params:
+  # Benchmark runs: any failed row fails the shard, so row counts stay exact.
+  on_row_error: fail
   inputs:
     - name: source_index
       key: source_index

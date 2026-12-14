@@ -20,9 +20,9 @@ def repo_root() -> Path:
 
 sys.path.insert(0, str(repo_root() / "src"))
 
-from mmirage.config.utils import load_mmirage_config  # noqa: E402
-from mmirage.shard_utils import (  # noqa: E402
-    _mark_failure,
+from mmirage.config.load import load_mmirage_config  # noqa: E402
+from mmirage.runtime.state import (  # noqa: E402
+    mark_failure,
     read_status,
     shard_state_dir,
 )
@@ -55,7 +55,7 @@ def main() -> None:
 
     cfg = load_mmirage_config(args.config)
     state_dir = shard_state_dir(args.shard_id, cfg.loading_params.get_state_root())
-    command = [sys.executable, "-m", "mmirage.shard_process", "--config", args.config]
+    command = [sys.executable, "-m", "mmirage.runtime.shard_worker", "--config", args.config, "--shard-id", str(args.shard_id)]
     child = subprocess.Popen(command, env=os.environ.copy())
     terminated_by_wrapper = False
 
@@ -82,7 +82,7 @@ def main() -> None:
             return_code = 128 + signal.SIGKILL
 
     if terminated_by_wrapper:
-        _mark_failure(
+        mark_failure(
             state_dir,
             "Kubernetes pod was deliberately terminated by the shard-recovery experiment controller.",
         )
@@ -91,7 +91,7 @@ def main() -> None:
     if return_code != 0:
         status = read_status(state_dir)
         if status.status not in {"failed", "success"}:
-            _mark_failure(state_dir, f"Shard process exited with code {return_code}.")
+            mark_failure(state_dir, f"Shard process exited with code {return_code}.")
 
     sys.exit(return_code)
 

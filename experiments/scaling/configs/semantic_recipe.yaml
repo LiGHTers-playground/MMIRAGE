@@ -28,6 +28,8 @@ loading_params:
   batch_size: ${MMIRAGE_SCALING_BATCH_SIZE}
 
 processing_params:
+  # Benchmark runs: any failed row fails the shard, so row counts stay exact.
+  on_row_error: fail
   inputs:
     - name: stable_id
       key: stable_id
