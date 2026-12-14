@@ -121,7 +121,8 @@ def shard_env(
     env = runtime_env(shared_root, condition, rep)
     env.update(
         {
-            "HF_HOME": str(Path(shared_root) / "hf"),
+            # Keep the caller's cache: runs are offline, so any other cache is empty.
+            "HF_HOME": os.environ.get("HF_HOME", str(Path(shared_root) / "hf")),
             "CUDA_VISIBLE_DEVICES": gpu_id,
             "PYTHONUNBUFFERED": "1",
         }

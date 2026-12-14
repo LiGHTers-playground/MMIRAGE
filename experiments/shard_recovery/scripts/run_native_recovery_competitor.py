@@ -185,7 +185,7 @@ def launch_worker(
         f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}"
     )
     env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-    env["HF_HOME"] = str(Path(args.shared_root) / "hf")
+    env["HF_HOME"] = os.environ.get("HF_HOME", str(Path(args.shared_root) / "hf"))
     env["HF_HUB_OFFLINE"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
     state_dir = args.state_dir
