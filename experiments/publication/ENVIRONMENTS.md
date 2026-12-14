@@ -19,7 +19,11 @@ MMIRAGE_DISTILABEL_PYTHON
 MMIRAGE_RAY_DATA_LLM_PYTHON
 ```
 
-Pinned/minimal competitor requirement files are stored in `publication/environment/`. They document the environments used by the runners; they are not installed automatically by the publication driver.
+Competitor requirements are in `publication/environment/`: `<env>_uv_requirements.txt` lists the direct dependencies, and `<env>_uv_lock.txt` pins every package as resolved on 2026-08-18, the date the suite was defined (`uv pip compile --exclude-newer 2026-08-18`). All four competitor environments use the same `vllm==0.23.0` (torch 2.11.0). The driver does not install them; create each one with:
+
+```bash
+uv venv -p 3.12 .venv-<env> && uv pip install -p .venv-<env>/bin/python -r experiments/publication/environment/<env>_uv_lock.txt
+```
 
 Python 3.12 competitor environments that import vLLM require `SETUPTOOLS_USE_DISTUTILS=local`; the publication drivers set this before preflight and execution.
 

@@ -1,5 +1,5 @@
 datatrove==0.9.0
-vllm
+vllm==0.23.0
 aiofiles
 datasets
 pyarrow

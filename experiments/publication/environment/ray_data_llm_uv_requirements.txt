@@ -1,5 +1,5 @@
 ray[data]==2.57.0
-vllm
+vllm==0.23.0
 datasets
 pandas
 pyarrow
