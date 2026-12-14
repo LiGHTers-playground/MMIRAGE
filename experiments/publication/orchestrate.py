@@ -21,6 +21,10 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+# The template checks import experiments._shared; the script directory is on
+# sys.path, the repository root is not.
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 EXPERIMENTS = REPO_ROOT / "experiments"
 SCALING = EXPERIMENTS / "scaling"
 RECOVERY = EXPERIMENTS / "recovery"
