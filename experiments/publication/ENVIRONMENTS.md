@@ -4,7 +4,7 @@ The publication suite uses separate Python environments because the native compe
 
 | Environment | Purpose |
 |---|---|
-| main MMIRAGE environment | MMIRAGE, SGLang, workload preparation, orchestration |
+| main MMIRAGE environment (`uv pip install -e ".[gpu]" matplotlib`) | MMIRAGE, SGLang, workload preparation, orchestration, plots |
 | `.venv-datatrove` | DataTrove runner |
 | `.venv-nemo_curator` | NeMo Curator runner |
 | `.venv-distilabel` | Distilabel recovery runner |
