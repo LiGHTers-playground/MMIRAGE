@@ -267,7 +267,7 @@ def vlm_plan(overwrite: bool, repetitions: int, hardware: str = "h100") -> list[
             "--output-root", str(results / "native_competitors" / framework),
             "--gpu-count", "4", "--visible-gpus", ",".join(gpus),
             "--repetitions", str(repetitions), "--model", VLM_MODEL,
-            "--concurrency", "64", "--temperature", "0.1", "--top-p", "0.9",
+            "--concurrency", "64", "--temperature", "0.0", "--top-p", "1.0",
             "--max-new-tokens", "1024",
         ]
         if framework in {"datatrove", "nemo_curator"}:

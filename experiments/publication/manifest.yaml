@@ -39,8 +39,8 @@ experiments:
     model: Qwen/Qwen3-VL-4B-Instruct
     hardware: 4xH100
     frameworks: [mmirage, sglang, datatrove, nemo_curator]
-    temperature: 0.1
-    top_p: 0.9
+    temperature: 0.0
+    top_p: 1.0
     max_new_tokens: 1024
     mmirage_batch_size: 64
     native_concurrency: 64

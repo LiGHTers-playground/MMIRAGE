@@ -11,8 +11,8 @@ task:
   system_prompt: "You are a helpful assistant."
   user_prompt: "Describe this medical image."
   decoding:
-    temperature: 0.1
-    top_p: 0.9
+    temperature: 0.0
+    top_p: 1.0
     max_new_tokens: 1024
   output_contract:
     row_order: must_match_input_order
@@ -49,8 +49,8 @@ frameworks:
       --status-json {run_dir}/run_status.json
       --model Qwen/Qwen3-VL-4B-Instruct
       --max-new-tokens 1024
-      --temperature 0.1
-      --top-p 0.9
+      --temperature 0.0
+      --top-p 1.0
       --concurrency 64
       --gpu-count 1
   datatrove:
@@ -67,8 +67,8 @@ frameworks:
       --status-json {run_dir}/run_status.json
       --model Qwen/Qwen3-VL-4B-Instruct
       --max-new-tokens 1024
-      --temperature 0.1
-      --top-p 0.9
+      --temperature 0.0
+      --top-p 1.0
       --concurrency 64
       --gpu-count 1
   nemo_curator:
@@ -85,8 +85,8 @@ frameworks:
       --status-json {run_dir}/run_status.json
       --model Qwen/Qwen3-VL-4B-Instruct
       --max-new-tokens 1024
-      --temperature 0.1
-      --top-p 0.9
+      --temperature 0.0
+      --top-p 1.0
       --concurrency 64
       --gpu-count 1
 

@@ -37,7 +37,7 @@ Primary comparison metrics are rows/s and end-to-end wall time.
 
 ## VLM enrichment
 
-Frameworks: MMIRAGE, SGLang, DataTrove, NeMo Curator. Hardware: four H100 GPUs. Dataset: MedTrinity demo subset. Model: `Qwen/Qwen3-VL-4B-Instruct`. Temperature: 0.1, top-p: 0.9, maximum new tokens: 1024, MMIRAGE batch size/native concurrency: 64.
+Frameworks: MMIRAGE, SGLang, DataTrove, NeMo Curator. Hardware: four H100 GPUs. Dataset: MedTrinity demo subset. Model: `Qwen/Qwen3-VL-4B-Instruct`. Greedy decoding (temperature 0, top-p 1), maximum new tokens: 1024, MMIRAGE batch size/native concurrency: 64.
 
 The current NeMo VLM integration issues model requests row-sequentially internally, so it is an integration/task-completion result rather than a tuned NeMo throughput ceiling. MMIRAGE and native VLM paths also use different multimodal serialization stacks; token-rate results should therefore not be interpreted as an exact serving-engine comparison.
 

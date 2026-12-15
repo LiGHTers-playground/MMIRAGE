@@ -15,8 +15,8 @@ processors:
     # No chat_template: the model's own template places the image tokens,
     # as it does for the competitors' OpenAI-style messages.
     default_sampling_params:
-      temperature: 0.1
-      top_p: 0.9
+      temperature: 0.0
+      top_p: 1.0
       max_new_tokens: 1024
       custom_params:
         chat_template_kwargs:
