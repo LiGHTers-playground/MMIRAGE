@@ -14,6 +14,9 @@ processors:
       temperature: 0.0
       max_new_tokens: 384
       top_p: 1.0
+      custom_params:
+        chat_template_kwargs:
+          enable_thinking: false
 
 loading_params:
   state_dir: ${MMIRAGE_RECOVERY_STATE_DIR}

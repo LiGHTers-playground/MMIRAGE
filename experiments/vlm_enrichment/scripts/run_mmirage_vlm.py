@@ -27,6 +27,10 @@ import yaml
 SCRIPTS_DIR = Path(__file__).resolve().parent
 EXPERIMENT_DIR = SCRIPTS_DIR.parent
 PROJECT_ROOT = EXPERIMENT_DIR.parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from experiments._shared.gpu_energy import GpuEnergyMeter, energy_columns  # noqa: E402
+
 RUN_FIELDS = [
     "gpu_count",
     "repetition",
@@ -43,6 +47,14 @@ RUN_FIELDS = [
     "steady_state_output_tok_s_per_gpu",
     "steady_state_rows_s",
     "mean_gpu_utilization",
+    "gpu_seconds",
+    "gpu_seconds_per_1k_rows",
+    "gpu_energy_wh",
+    "mean_gpu_power_w",
+    "gpu_energy_wh_per_1k_rows",
+    "gpu_energy_wh_per_mtok",
+    "rows_per_wh",
+    "edp_wh_s",
     "max_shard_runtime_seconds",
     "max_shard_inference_runtime_seconds",
     "successful_shards",
@@ -323,6 +335,7 @@ def aggregate_repetition(run_dir: Path, gpu_count: int, repetition: int, wall_se
         "max_shard_inference_runtime_seconds": round(max(inference_runtimes), 6) if inference_runtimes else None,
         "successful_shards": len(successful),
         "failed_shards": ";".join(str(idx) for idx in failed),
+        **energy_columns(run_dir, gpu_count, wall_seconds, rows, output_tokens),
         "run_dir": str(run_dir),
     }
     write_json(run_dir / "rep_summary.json", {"row": row, "statuses": statuses})
@@ -370,6 +383,14 @@ def build_summary(rows: List[Dict[str, Any]], metadata: Dict[str, Any]) -> Dict[
         "steady_state_output_tok_s_per_gpu",
         "steady_state_rows_s",
         "mean_gpu_utilization",
+        "gpu_seconds",
+        "gpu_seconds_per_1k_rows",
+        "gpu_energy_wh",
+        "mean_gpu_power_w",
+        "gpu_energy_wh_per_1k_rows",
+        "gpu_energy_wh_per_mtok",
+        "rows_per_wh",
+        "edp_wh_s",
     ]
     grouped: Dict[int, List[Dict[str, Any]]] = {}
     for row in rows:
@@ -545,16 +566,17 @@ def main() -> None:
         run_dir.mkdir(parents=True, exist_ok=True)
         write_json(run_dir / "run_manifest.json", metadata)
         started = time.monotonic()
-        result = launch_shards(
-            run_dir=run_dir,
-            recipe=recipe,
-            rows_jsonl=rows_jsonl,
-            image_base_path=image_base_path,
-            gpu_ids=gpu_ids,
-            batch_size=batch_size,
-            extra_env=extra_env,
-            dry_run=False,
-        )
+        with GpuEnergyMeter([int(g) for g in gpu_ids], run_dir):
+            result = launch_shards(
+                run_dir=run_dir,
+                recipe=recipe,
+                rows_jsonl=rows_jsonl,
+                image_base_path=image_base_path,
+                gpu_ids=gpu_ids,
+                batch_size=batch_size,
+                extra_env=extra_env,
+                dry_run=False,
+            )
         wall_seconds = time.monotonic() - started
         if result["failures"]:
             write_json(run_dir / "failed_launch.json", {"wall_seconds": wall_seconds, **result})

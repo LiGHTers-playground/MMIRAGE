@@ -103,6 +103,7 @@ def main() -> None:
             [{"role": "user", "content": prompt_text}],
             tokenize=False,
             add_generation_prompt=True,
+            enable_thinking=False,  # same as the MMIRAGE recipe's chat_template_kwargs
         )
         rows.append(
             {

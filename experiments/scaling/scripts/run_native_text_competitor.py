@@ -270,7 +270,10 @@ def run_repetitions(args: argparse.Namespace, output_root: Path) -> None:
                 raise SystemExit(f"Run directory already exists: {run_dir} (pass --overwrite to replace it)")
             shutil.rmtree(run_dir)
         write_rep_inputs(run_dir, input_rows, args.gpu_count)
-        result = launch_and_wait(args, run_dir, gpu_ids)
+        from experiments._shared.gpu_energy import GpuEnergyMeter
+
+        with GpuEnergyMeter([int(g) for g in gpu_ids], run_dir):
+            result = launch_and_wait(args, run_dir, gpu_ids)
         if result["failures"]:
             for failure in result["failures"]:
                 print(f"[{args.framework}] shard {failure['shard_id']} on GPU {failure['gpu_id']} failed with rc={failure['returncode']}: {failure['log']}", file=sys.stderr)

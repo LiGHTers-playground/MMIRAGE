@@ -105,7 +105,15 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
             ),
         )
 
-        self.sampling_params = engine_args.default_sampling_params
+        # chat_template_kwargs (e.g. enable_thinking) shape the prompt, so they go to
+        # apply_chat_template, not to the engine with the other sampling parameters.
+        self.sampling_params = dict(engine_args.default_sampling_params)
+        custom = dict(self.sampling_params.pop("custom_params", None) or {})
+        self.chat_template_kwargs: Dict[str, Any] = dict(
+            custom.pop("chat_template_kwargs", None) or {}
+        )
+        if custom:
+            self.sampling_params["custom_params"] = custom
         self.chat_template = engine_args.chat_template
 
         # Cumulative token counts across all generate() calls in this processor's lifetime.
@@ -285,6 +293,7 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
                 [{"role": "user", "content": content}],
                 tokenize=False,
                 add_generation_prompt=True,
+                **self.chat_template_kwargs,
             )
 
         indices = list(prompts)

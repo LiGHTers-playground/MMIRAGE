@@ -48,6 +48,7 @@ DEFAULT_SHARED_ROOT = "/workspace/mmirage-recovery"
 DEFAULT_GPU_IDS = "0,1,2,3"
 
 sys.path.insert(0, str(REPO_ROOT / "src"))
+sys.path.insert(0, str(REPO_ROOT))
 
 from mmirage.cli_utils.status import check_failed_shards, status_exit_code  # noqa: E402
 from mmirage.config.load import load_mmirage_config  # noqa: E402
@@ -251,6 +252,10 @@ def run_phase(
     kill_after: Optional[Dict[str, Any]] = None,
     cfg: Any = None,
 ) -> Dict[str, Any]:
+    from experiments._shared.gpu_energy import GpuEnergyMeter
+
+    meter = GpuEnergyMeter([int(g) for g in parse_gpu_ids(args.gpu_ids)], run_dir(args.shared_root, condition, rep) / "energy" / phase)
+    meter.__enter__()
     start = time.monotonic()
     started_at = utc_now()
     state_root = cfg.loading_params.get_state_root() if cfg is not None else run_dir(args.shared_root, condition, rep) / "state"
@@ -289,13 +294,16 @@ def run_phase(
             collect_wave_logs(args, condition, rep, wave_phase, wave_shards, procs, launched_at, gpu_by_shard)
         )
 
+    wall = round(time.monotonic() - start, 3)
+    meter.__exit__(None, None, None)
     summary = {
         "condition": condition,
         "rep": rep,
         "phase": phase,
         "started_at": started_at,
         "finished_at": utc_now(),
-        "wall_seconds": round(time.monotonic() - start, 3),
+        "wall_seconds": wall,
+        "gpu_energy_wh": round(meter.summary["energy_wh"], 5),
         "max_active_shards": args.max_active_shards,
         "gpu_ids": gpu_ids,
         "launched_shards": list(shards),

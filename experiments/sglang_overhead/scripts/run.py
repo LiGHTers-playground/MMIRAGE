@@ -27,6 +27,8 @@ from typing import Any, Dict, Iterable, List, Optional
 
 DEFAULT_MODEL = "Qwen/Qwen3-4B"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 EXPERIMENT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = str(EXPERIMENT_DIR / "configs" / "mmirage_sglang.yaml")
 DEFAULT_SERVER_EXTRA_ARGS = [
@@ -545,6 +547,9 @@ def write_raw_results_csv(path: Path, rows: List[Dict[str, Any]]) -> None:
         "model_loading_seconds",
         "generation_wall_seconds",
         "full_end_to_end_wall_seconds",
+        "measured_wall_seconds",
+        "gpu_energy_wh",
+        "mean_gpu_power_w",
         "success_count",
         "server_command",
     ]
@@ -579,6 +584,9 @@ def build_summary(
         "model_loading_seconds",
         "generation_wall_seconds",
         "full_end_to_end_wall_seconds",
+        "measured_wall_seconds",
+        "gpu_energy_wh",
+        "mean_gpu_power_w",
         "success_count",
     ]
     metrics = {
@@ -782,10 +790,16 @@ def main() -> None:
                         warmup_wall = run_mmirage(
                             args, warmup_jsonl, base_url, warmup_dir
                         )
+                from experiments._shared.gpu_energy import GpuEnergyMeter
+
+                # Energy over this client's measured request window only (the
+                # server start-up and warm-up are outside it, for both paths).
+                meter = GpuEnergyMeter([args.gpu_index or 0], run_dir / "energy")
                 if path_name == "raw_sglang":
-                    measured_wall, metrics = run_raw(
-                        args, prompts_jsonl, base_url, run_dir, None
-                    )
+                    with meter:
+                        measured_wall, metrics = run_raw(
+                            args, prompts_jsonl, base_url, run_dir, None
+                        )
                     row = {
                         "repetition": rep,
                         "path": path_name,
@@ -806,7 +820,8 @@ def main() -> None:
                         "server_command": " ".join(server_cmd),
                     }
                 else:
-                    measured_wall = run_mmirage(args, prompts_jsonl, base_url, run_dir)
+                    with meter:
+                        measured_wall = run_mmirage(args, prompts_jsonl, base_url, run_dir)
                     row = {
                         "repetition": rep,
                         "path": path_name,
@@ -816,6 +831,9 @@ def main() -> None:
                             run_dir, startup_seconds + warmup_wall + measured_wall
                         ),
                     }
+                row["measured_wall_seconds"] = round(meter.summary["duration_seconds"], 6)
+                row["gpu_energy_wh"] = round(meter.summary["energy_wh"], 5)
+                row["mean_gpu_power_w"] = round(meter.summary["mean_power_w"], 2)
                 rows.append(row)
                 write_raw_results_csv(output_dir / "raw_results.csv", rows)
             finally:

@@ -75,6 +75,20 @@ SUMMARIZE_PROMPT_TEMPLATE = (
 )
 
 
+# Every path renders the same Qwen3 chat-template prompt with thinking off: the
+# in-process engines (direct SGLang, Ray Data) render it here, the chat servers
+# (DataTrove, NeMo Curator) receive these kwargs, and the MMIRAGE recipes set
+# the same chat_template_kwargs.
+CHAT_TEMPLATE_KWARGS = {"enable_thinking": False}
+
+
+def chat_prompt(tokenizer: Any, text: str) -> str:
+    """The user message ``text`` rendered with the model's chat template, thinking off."""
+    return tokenizer.apply_chat_template(
+        [{"role": "user", "content": text}], tokenize=False, add_generation_prompt=True, **CHAT_TEMPLATE_KWARGS
+    )
+
+
 def build_prompt(prompt_text: str, prompt_style: str = "rewrite") -> str:
     if prompt_style == "raw":
         return prompt_text
@@ -136,7 +150,8 @@ def run_raw_sglang(
     """In-process SGLang engine, one engine per shard worker."""
     from sglang import Engine
 
-    prompts = [build_prompt(row["prompt_text"], prompt_style) for row in rows]
+    tokenizer = _tokenizer(model)
+    prompts = [chat_prompt(tokenizer, build_prompt(row["prompt_text"], prompt_style)) for row in rows]
     started = time.perf_counter()
     engine = Engine(
         model_path=model,
@@ -146,7 +161,6 @@ def run_raw_sglang(
         mem_fraction_static=0.85,
     )
     model_load_seconds = time.perf_counter() - started
-    tokenizer = _tokenizer(model)
     answers: dict[str, str] = {}
     output_tokens = 0
     infer_started = time.perf_counter()
@@ -273,7 +287,7 @@ def run_datatrove(
     shared: dict[str, str] = {}
 
     async def rollout(document: Document, generate: Callable, answers: dict[str, str], **kwargs: Any):
-        payload = {"messages": [{"role": "user", "content": document.text}]}
+        payload = {"messages": [{"role": "user", "content": document.text}], "chat_template_kwargs": CHAT_TEMPLATE_KWARGS}
         result = await generate(payload)
         answers[document.id] = result.text
         return InferenceResult(text=result.text, finish_reason=result.finish_reason, usage=result.usage)
@@ -339,7 +353,7 @@ def run_ray_data_llm(
     for row in rows:
         items.append(
             {
-                "prompt": build_prompt(row["prompt_text"], prompt_style),
+                "prompt": chat_prompt(tokenizer, build_prompt(row["prompt_text"], prompt_style)),
                 id_field: row[id_field],
                 "source_index": row["source_index"],
                 "prompt_sha256": row.get("prompt_sha256"),
@@ -431,7 +445,7 @@ def run_nemo_curator(
                 "stream": False,
                 "top_p": 1.0,
                 "top_k": None,
-                "extra_kwargs": {},
+                "extra_kwargs": {"extra_body": {"chat_template_kwargs": CHAT_TEMPLATE_KWARGS}},
             }
             with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
                 futures = {

@@ -15,6 +15,9 @@ processors:
     default_sampling_params:
       temperature: 0.0
       max_new_tokens: 256
+      custom_params:
+        chat_template_kwargs:
+          enable_thinking: false
 
 loading_params:
   state_dir: ${MMIRAGE_SCALING_STATE_DIR}
