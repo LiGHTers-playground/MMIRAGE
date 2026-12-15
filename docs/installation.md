@@ -28,7 +28,7 @@ To run pipelines locally using the SGLang-backed `llm` processor, install the `g
 pip install -e ".[gpu]"
 ```
 
-This installs `sglang`, `sgl_kernel`, `xgrammar`, and `compressed_tensors`.
+This installs `sglang` (with its `sglang-kernel`), `xgrammar`, and `compressed_tensors`.
 
 ## Docker
 
