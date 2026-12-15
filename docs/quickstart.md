@@ -80,7 +80,7 @@ mmirage run --config configs/my_config.yaml
 
 ## Multimodal: Processing Images with a VLM
 
-For vision-language tasks, add image inputs and specify a `chat_template`:
+For vision-language tasks, add image inputs (the model's own chat template places the image tokens; `chat_template` can override it):
 
 ```yaml
 processors:

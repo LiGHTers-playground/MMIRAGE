@@ -292,7 +292,7 @@ processors:
       model_path: Qwen/Qwen2-VL-7B-Instruct
       tp_size: 4
       trust_remote_code: true
-    chat_template: qwen2-vl  # Required for VLMs
+    chat_template: qwen2-vl  # Optional: overrides the model's own chat template
     default_sampling_params:
       temperature: 0.1
       top_p: 0.95
@@ -399,7 +399,7 @@ pip install -e .[image_gen]
 ```
 
 Key multimodal features:
-- `chat_template`: Specify the VLM chat template (e.g., `qwen2-vl`)
+- `chat_template`: Optionally override the model's chat template (e.g., `qwen2-vl`)
 - `type: image`: Mark input variables as images
 - `image_base_path`: Base directory for resolving relative image paths
 - Supports PIL Images, URLs, and file paths

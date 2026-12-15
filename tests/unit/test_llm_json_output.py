@@ -498,3 +498,68 @@ def test_a_prompt_that_cannot_render_fails_only_its_row(monkeypatch):
     assert results[0].error.exception_type == "UndefinedError"
     assert results[1].get("answer") == "ok"
     assert len(calls[0][0]) == 1
+
+
+def test_image_rows_use_the_model_chat_template_unless_overridden():
+    import jinja2
+
+    processor = LLMProcessor.__new__(LLMProcessor)
+    template = jinja2.Template("Describe {{ caption }}")
+    env = VariableEnvironment(
+        {"caption": "a scan", "img": object()}, image_vars={"img"}
+    )
+
+    processor.chat_template = ""
+    assert processor._user_content(template, env) == [
+        {"type": "image"},
+        {"type": "text", "text": "Describe a scan"},
+    ]
+    assert (
+        processor._user_content(template, VariableEnvironment({"caption": "x"}))
+        == "Describe x"
+    )
+
+    processor.chat_template = "qwen2-vl"
+    rendered = processor._user_content(template, env)
+    assert isinstance(rendered, str) and rendered.endswith("\nDescribe a scan")
+
+
+def test_chat_template_kwargs_reach_the_template_not_the_engine(monkeypatch):
+    seen_params, seen_kwargs = [], []
+
+    class FakeEngine:
+        def __init__(self, **_kwargs):
+            pass
+
+        def generate(self, prompt, sampling_params=None, **_kwargs):
+            seen_params.append(sampling_params)
+            return [{"text": "ok", "meta_info": {}} for _ in prompt]
+
+    class FakeTokenizer:
+        def apply_chat_template(self, messages, **kwargs):
+            seen_kwargs.append(kwargs)
+            return messages[0]["content"]
+
+    monkeypatch.setattr(
+        llm_processor_module, "sgl", SimpleNamespace(Engine=FakeEngine), raising=False
+    )
+    monkeypatch.setattr(llm_processor_module, "SGLANG_AVAILABLE", True)
+    monkeypatch.setattr(
+        llm_processor_module.AutoTokenizer,
+        "from_pretrained",
+        classmethod(lambda *args, **kwargs: FakeTokenizer()),
+    )
+    config = SGLangLLMConfig(
+        type="llm",
+        server_args=SGLangServerArgs(model_path="dummy-model"),
+        default_sampling_params={
+            "temperature": 0.0,
+            "custom_params": {"chat_template_kwargs": {"enable_thinking": False}},
+        },
+    )
+    processor = LLMProcessor(config)
+    output_var = LLMOutputVar(name="answer", type="llm", prompt="{{ text }}")
+    processor.batch_process_sample([VariableEnvironment({"text": "hi"})], output_var)
+
+    assert seen_kwargs[0]["enable_thinking"] is False
+    assert "custom_params" not in seen_params[0]

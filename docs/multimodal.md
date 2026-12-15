@@ -18,7 +18,7 @@ The key additions compared to a text-only pipeline are:
 
 - one or more `inputs` with `type: image`
 - `image_base_path` in the dataset config to resolve relative paths
-- a `chat_template` on the processor matching your VLM's expected format
+- optionally, a `chat_template` on the processor to override the model's own chat template
 
 ---
 
@@ -80,8 +80,13 @@ outputs:
 
 ## Chat template
 
-VLMs expect their inputs in a specific format.
-Set `chat_template` on the processor to enable the correct message structure:
+By default, MMIRAGE passes each image row to the model's own chat template as
+structured content (one image entry per image input, then the rendered prompt),
+so the image tokens land exactly where the model was trained to see them. This
+is the recommended setting for current VLMs such as Qwen2-VL and Qwen3-VL.
+
+Set `chat_template` on the processor only to override that template; MMIRAGE then
+writes the named template's image token in front of the prompt:
 
 ```yaml
 processors:
@@ -106,7 +111,7 @@ Common values:
 | LLaVA-style | `llava` |
 | InternVL | `internvl` |
 
-Leave `chat_template` empty (or omit it) for text-only LLMs.
+Leave `chat_template` empty (or omit it) to use the model's own template, for text-only and vision models alike.
 
 ---
 
