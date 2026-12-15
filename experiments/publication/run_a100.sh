@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Canonical unattended four-GPU A100 publication transfer run.
-# Reuses the exact scaling and SGLang-overhead workloads produced on H100.
+# Reuses the exact scaling, text, VLM and SGLang-overhead workloads produced on H100.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$REPO_ROOT"
 DRY_RUN=0
@@ -17,7 +17,8 @@ GPU_COUNT="$(printf '%s\n' "$GPU_INFO" | sed '/^[[:space:]]*$/d' | wc -l)"; [[ "
 BAD_GPUS="$(printf '%s\n' "$GPU_INFO" | grep -iv 'A100' || true)"; [[ -z "$BAD_GPUS" ]] || { echo "FATAL: not all GPUs are A100:" >&2; echo "$BAD_GPUS" >&2; exit 1; }
 
 SCALING_WORKLOAD="$REPO_ROOT/experiments/scaling/workload"; OVERHEAD_WORKLOAD="$REPO_ROOT/experiments/sglang_overhead/workload"
-for f in "$SCALING_WORKLOAD/workload.jsonl" "$SCALING_WORKLOAD/metadata.json" "$SCALING_WORKLOAD/model_revisions.json" "$SCALING_WORKLOAD/publication_manifest.json" "$OVERHEAD_WORKLOAD/prompts.jsonl" "$OVERHEAD_WORKLOAD/warmup_prompts.jsonl" "$OVERHEAD_WORKLOAD/metadata.json"; do [[ -f "$f" ]] || { echo "FATAL: missing H100-produced artifact: $f" >&2; exit 1; }; done
+TEXT_WORKLOAD="$REPO_ROOT/experiments/text_shortening/workload"; VLM_WORKLOAD="$REPO_ROOT/experiments/vlm_enrichment/workload"
+for f in "$SCALING_WORKLOAD/workload.jsonl" "$SCALING_WORKLOAD/metadata.json" "$SCALING_WORKLOAD/model_revisions.json" "$SCALING_WORKLOAD/publication_manifest.json" "$OVERHEAD_WORKLOAD/prompts.jsonl" "$OVERHEAD_WORKLOAD/warmup_prompts.jsonl" "$OVERHEAD_WORKLOAD/metadata.json" "$TEXT_WORKLOAD/workload.jsonl" "$VLM_WORKLOAD/rows.jsonl"; do [[ -f "$f" ]] || { echo "FATAL: missing H100-produced artifact: $f" >&2; exit 1; }; done
 python - <<'PY'
 import hashlib,json,subprocess
 from pathlib import Path
@@ -26,9 +27,9 @@ def sha(p):
  with Path(p).open('rb') as f:
   for c in iter(lambda:f.read(1024*1024),b''): h.update(c)
  return h.hexdigest()
-s=Path('experiments/scaling/workload'); o=Path('experiments/sglang_overhead/workload'); m=json.loads((s/'publication_manifest.json').read_text()); commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+s=Path('experiments/scaling/workload'); o=Path('experiments/sglang_overhead/workload'); t=Path('experiments/text_shortening/workload'); v=Path('experiments/vlm_enrichment/workload'); m=json.loads((s/'publication_manifest.json').read_text()); commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
 if commit!=m['git_commit']: raise SystemExit(f"FATAL: code commit differs from H100: A100={commit}, H100={m['git_commit']}")
-for label,actual,expected in [('scaling',sha(s/'workload.jsonl'),m['scaling_workload_sha256']),('overhead prompts',sha(o/'prompts.jsonl'),m['overhead_prompts_sha256']),('overhead warmup',sha(o/'warmup_prompts.jsonl'),m['overhead_warmup_sha256'])]:
+for label,actual,expected in [('scaling',sha(s/'workload.jsonl'),m['scaling_workload_sha256']),('overhead prompts',sha(o/'prompts.jsonl'),m['overhead_prompts_sha256']),('overhead warmup',sha(o/'warmup_prompts.jsonl'),m['overhead_warmup_sha256']),('text',sha(t/'workload.jsonl'),m['text_workload_sha256']),('vlm rows',sha(v/'rows.jsonl'),m['vlm_rows_sha256'])]:
  if actual!=expected: raise SystemExit(f'FATAL: {label} SHA mismatch: {actual} != {expected}')
  print(f'{label} hash PASS: {actual}')
 print('git commit PASS:',commit); print('expected text model revision:',m['models']['Qwen/Qwen3-4B'])
@@ -44,11 +45,13 @@ chmod +x "$dest"; }
 make_python_wrapper "$DATATROVE_PYTHON" "$WRAPPER_DIR/datatrove-python"; make_python_wrapper "$NEMO_PYTHON" "$WRAPPER_DIR/nemo-python"
 export MMIRAGE_DATATROVE_PYTHON="$WRAPPER_DIR/datatrove-python" MMIRAGE_NEMO_CURATOR_PYTHON="$WRAPPER_DIR/nemo-python"
 ORCH="$REPO_ROOT/experiments/publication/orchestrate.py"; OVERHEAD_RUN="$REPO_ROOT/experiments/sglang_overhead/scripts/run.py"
-if [[ "$DRY_RUN" -eq 1 ]]; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite --dry-run; echo "overhead-plan: raw_sglang + mmirage_sglang, 3 reps, GPU0, concurrency64, max_tokens1024"; exit 0; fi
-python "$REPO_ROOT/experiments/publication/prefetch_models.py" --models Qwen/Qwen3-4B --expected-json "$SCALING_WORKLOAD/model_revisions.json" --output-json "$SCALING_WORKLOAD/a100_model_prefetch.json"
+if [[ "$DRY_RUN" -eq 1 ]]; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite --dry-run; python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite --dry-run; python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite --dry-run; echo "overhead-plan: raw_sglang + mmirage_sglang, 3 reps, GPU0, concurrency64, max_tokens1024"; exit 0; fi
+python "$REPO_ROOT/experiments/publication/prefetch_models.py" --models Qwen/Qwen3-4B Qwen/Qwen3-VL-4B-Instruct --expected-json "$SCALING_WORKLOAD/model_revisions.json" --output-json "$SCALING_WORKLOAD/a100_model_prefetch.json"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-rm -rf "$REPO_ROOT/experiments/scaling/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100"
+rm -rf "$REPO_ROOT/experiments/scaling/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100" "$REPO_ROOT/experiments/text_shortening/results_a100" "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
 python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite
+python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite
+python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite
 TEXT_MODEL_REV="$(python -c 'import json; print(json.load(open("experiments/scaling/workload/model_revisions.json"))["Qwen/Qwen3-4B"])')"
 python "$OVERHEAD_RUN" --workload-dir "$OVERHEAD_WORKLOAD" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"
 echo "=== A100 publication suite complete ==="

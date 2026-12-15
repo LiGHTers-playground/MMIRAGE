@@ -212,21 +212,26 @@ def recovery_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
     return units
 
 
-def text_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
+def text_plan(overwrite: bool, repetitions: int, hardware: str = "h100") -> list[dict[str, Any]]:
     gpus = ["0", "1", "2", "3"]
+    # H100 keeps the historical paths; the A100 run writes next to them.
+    results = TEXT / ("results" if hardware == "h100" else f"results_{hardware}")
+    warmup = TEXT / ("warmup" if hardware == "h100" else f"warmup_{hardware}")
     mm = [
         sys.executable, str(SCALING / "scripts" / "run.py"),
         "--execution-config", str(TEXT / "configs" / "execution_4gpu.yaml"),
         "--visible-gpus", ",".join(gpus),
     ]
+    if hardware != "h100":
+        mm += ["--output-root", str(results)]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "text", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, TEXT / "warmup" / "mmirage")}]
+    units = [{"stage": "text", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, warmup / "mmirage")}]
     for framework in ["datatrove", "nemo_curator"]:
         command = [
             _native_python(framework), str(SCALING / "scripts" / f"run_{framework}_scaling.py"),
             "--workload-jsonl", str(TEXT / "workload" / "workload.jsonl"),
-            "--output-root", str(TEXT / "results" / "native_competitors" / framework),
+            "--output-root", str(results / "native_competitors" / framework),
             "--gpu-count", "4", "--visible-gpus", ",".join(gpus),
             "--repetitions", str(repetitions), "--model", MODEL,
             "--prompt-style", "summarize", "--concurrency", "64",
@@ -234,27 +239,31 @@ def text_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
         ]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "text", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, TEXT / "warmup" / framework)})
+        units.append({"stage": "text", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, warmup / framework)})
     return units
 
 
-def vlm_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
+def vlm_plan(overwrite: bool, repetitions: int, hardware: str = "h100") -> list[dict[str, Any]]:
     gpus = ["0", "1", "2", "3"]
+    results = VLM / ("results" if hardware == "h100" else f"results_{hardware}")
+    warmup = VLM / ("warmup" if hardware == "h100" else f"warmup_{hardware}")
     mm = [
         sys.executable, str(VLM / "scripts" / "run_mmirage_vlm.py"),
         "--execution-config", str(VLM / "configs" / "execution_4gpu.yaml"),
         "--visible-gpus", ",".join(gpus),
     ]
+    if hardware != "h100":
+        mm += ["--output-root", str(results)]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "vlm", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, VLM / "warmup" / "mmirage")}]
+    units = [{"stage": "vlm", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, warmup / "mmirage")}]
     for framework in ["sglang", "datatrove", "nemo_curator"]:
         command = [
             sys.executable, str(VLM / "scripts" / "run_native_vlm_competitor.py"),
             "--framework", framework,
             "--workload-jsonl", str(VLM / "workload" / "rows.jsonl"),
             "--image-base-path", str(VLM / "workload"),
-            "--output-root", str(VLM / "results" / "native_competitors" / framework),
+            "--output-root", str(results / "native_competitors" / framework),
             "--gpu-count", "4", "--visible-gpus", ",".join(gpus),
             "--repetitions", str(repetitions), "--model", VLM_MODEL,
             "--concurrency", "64", "--temperature", "0.1", "--top-p", "0.9",
@@ -264,7 +273,7 @@ def vlm_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
             command += ["--worker-python", _native_python(framework)]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "vlm", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, VLM / "warmup" / framework)})
+        units.append({"stage": "vlm", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, warmup / framework)})
     return units
 
 
@@ -286,9 +295,9 @@ def build_plan(stage: str, hardware: str, repetitions: int, overwrite: bool) -> 
     if stage == "recovery_extract":
         return extraction_plan(repetitions)
     if stage == "text":
-        return text_plan(overwrite, repetitions)
+        return text_plan(overwrite, repetitions, hardware)
     if stage == "vlm":
-        return vlm_plan(overwrite, repetitions)
+        return vlm_plan(overwrite, repetitions, hardware)
     raise ValueError(stage)
 
 
