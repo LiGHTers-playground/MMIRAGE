@@ -12,7 +12,8 @@ processors:
       extra_engine_args:
         max_running_requests: 1000
         mem_fraction_static: 0.88
-    chat_template: qwen2-vl
+    # No chat_template: the model's own template places the image tokens,
+    # as it does for the competitors' OpenAI-style messages.
     default_sampling_params:
       temperature: 0.1
       top_p: 0.9

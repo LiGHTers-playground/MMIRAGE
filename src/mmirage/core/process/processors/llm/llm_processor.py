@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, List, Optional, cast, override
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast, override
 
 import jinja2
 from pydantic import BaseModel, ValidationError
@@ -195,12 +195,21 @@ class LLMProcessor(BaseProcessor[LLMOutputVar]):
                 )
         return env.with_variable(output_var.name, value)
 
-    def _user_content(self, template: jinja2.Template, env: VariableEnvironment) -> str:
-        """The user message: one image token per image, then the rendered prompt."""
+    def _user_content(
+        self, template: jinja2.Template, env: VariableEnvironment
+    ) -> Union[str, List[Dict[str, str]]]:
+        """The user message: the rendered prompt, after one image per image input.
+
+        Without a ``chat_template`` override, images go in as structured content
+        so the model's own chat template places its image tokens; with one, the
+        override's image token is written in front of the prompt.
+        """
         text = template.render(**env.to_dict())
         images = env.get_images()
         if not images:
             return text
+        if not self.chat_template:
+            return [{"type": "image"}] * len(images) + [{"type": "text", "text": text}]
         return self._get_image_token() * len(images) + "\n" + text
 
     def _generate(

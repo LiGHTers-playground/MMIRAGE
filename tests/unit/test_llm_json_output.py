@@ -498,3 +498,27 @@ def test_a_prompt_that_cannot_render_fails_only_its_row(monkeypatch):
     assert results[0].error.exception_type == "UndefinedError"
     assert results[1].get("answer") == "ok"
     assert len(calls[0][0]) == 1
+
+
+def test_image_rows_use_the_model_chat_template_unless_overridden():
+    import jinja2
+
+    processor = LLMProcessor.__new__(LLMProcessor)
+    template = jinja2.Template("Describe {{ caption }}")
+    env = VariableEnvironment(
+        {"caption": "a scan", "img": object()}, image_vars={"img"}
+    )
+
+    processor.chat_template = ""
+    assert processor._user_content(template, env) == [
+        {"type": "image"},
+        {"type": "text", "text": "Describe a scan"},
+    ]
+    assert (
+        processor._user_content(template, VariableEnvironment({"caption": "x"}))
+        == "Describe x"
+    )
+
+    processor.chat_template = "qwen2-vl"
+    rendered = processor._user_content(template, env)
+    assert isinstance(rendered, str) and rendered.endswith("\nDescribe a scan")
