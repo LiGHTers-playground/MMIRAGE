@@ -117,7 +117,7 @@ default_sampling_params:
 
 #### `processors[*].chat_template`
 
-Optional. Set to a named template (e.g. `qwen2-vl`, `llava`, `internvl`, `phi3_v`) for vision-language models. Defaults to the tokenizer's built-in template.
+Optional. Defaults to the tokenizer's built-in template, which also places image tokens for vision-language models. Set it to a named template (e.g. `qwen2-vl`, `llava`, `internvl`, `phi3_v`) only to override that template; image rows then get the named template's image token in front of the prompt.
 
 ### `batch_api` — Provider batch execution
 
