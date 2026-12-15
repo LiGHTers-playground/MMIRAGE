@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from mmirage.config.openai_batch import OpenAIBatchConfig
 from mmirage.core.process.batch.adapter import BatchSubmissionResult
 
@@ -102,194 +104,47 @@ def test_run_status_checker_prints_summary_with_factory_dispatch(tmp_path, monke
     )
 
 
-def test_status_checker_main_uses_config_and_runs(tmp_path, monkeypatch):
-    from mmirage.core.process.batch import status_checker
-
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        '{"provider":"openai","provider_batch_id":"batch_1"}\n',
-        encoding="utf-8",
-    )
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
+def _cfg():
+    return SimpleNamespace(
         processors=[
             SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
         ]
     )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
 
+
+def test_check_batches_reads_the_receipts_and_reports_success(tmp_path, monkeypatch):
+    from mmirage.core.process.batch import status_checker
+
+    receipt = tmp_path / "receipts.jsonl"
+    receipt.write_text(
+        '{"provider":"openai","provider_batch_id":"batch_1"}\n', encoding="utf-8"
+    )
     called = {}
 
     def _fake_run_status_checker(metadata_records, provider_configs, output=None):
-        called["metadata_records"] = metadata_records
-        called["provider_configs"] = provider_configs
+        called.update(records=metadata_records, configs=provider_configs)
         return [BatchSubmissionResult(provider_batch_id="batch_1", status="completed")]
 
-    monkeypatch.setattr(
-        "mmirage.core.process.batch.status_checker.run_status_checker",
-        _fake_run_status_checker,
-    )
+    monkeypatch.setattr(status_checker, "run_status_checker", _fake_run_status_checker)
 
-    rc = status_checker.main(
-        [
-            "--metadata-path",
-            str(metadata_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-
-    assert rc == 0
-    assert len(called["metadata_records"]) == 1
-    assert called["metadata_records"][0].provider == "openai"
-    assert "openai" in called["provider_configs"]
+    assert status_checker.check_batches(_cfg(), [str(receipt)]) == 0
+    assert [r.provider for r in called["records"]] == ["openai"]
+    assert "openai" in called["configs"]
 
 
-def test_status_checker_main_returns_error_when_metadata_provider_missing_in_config(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "provider,match",
+    [("mistral", "which no batch_api processor"), ("openai", "OPENAI_API_KEY")],
+)
+def test_check_batches_raises_without_a_usable_provider_config(
+    tmp_path, monkeypatch, provider, match
 ):
-    from unittest.mock import patch
-
     from mmirage.core.process.batch import status_checker
 
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        '{"provider":"mistral","provider_batch_id":"batch_m1"}\n',
-        encoding="utf-8",
-    )
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    # Config intentionally only defines openai, not mistral.
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
-        rc = status_checker.main(
-            [
-                "--metadata-path",
-                str(metadata_path),
-                "--config",
-                str(config_path),
-            ]
-        )
-
-    assert rc == 1
-    assert mock_logger.error.called or mock_logger.exception.called
-
-
-def test_status_checker_main_returns_error_when_api_key_missing(tmp_path, monkeypatch):
-    from unittest.mock import patch
-
-    from mmirage.core.process.batch import status_checker
-
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        '{"provider":"openai","provider_batch_id":"batch_1"}\n',
-        encoding="utf-8",
-    )
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
-        rc = status_checker.main(
-            [
-                "--metadata-path",
-                str(metadata_path),
-                "--config",
-                str(config_path),
-            ]
-        )
-
-    assert rc == 1
-    assert mock_logger.error.called or mock_logger.exception.called
-
-
-def test_status_checker_main_uses_config_metadata_path_when_missing_cli_arg(
-    tmp_path, monkeypatch
-):
-    from mmirage.core.process.batch import status_checker
-
-    metadata_base = tmp_path / "batch_metadata.jsonl"
-    metadata_path = tmp_path / "batch_metadata.text.abc123.jsonl"
-    metadata_path.write_text(
-        '{"provider":"openai","provider_batch_id":"batch_1"}\n',
-        encoding="utf-8",
+    receipt = tmp_path / "receipts.jsonl"
+    receipt.write_text(
+        '{"provider":"%s","provider_batch_id":"batch_1"}\n' % provider, encoding="utf-8"
     )
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(
-                name="openai_proc",
-                provider_config=OpenAIBatchConfig(
-                    metadata_output_path=str(metadata_base)
-                ),
-            )
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    called = {}
-
-    def _fake_run_status_checker(metadata_records, provider_configs, output=None):
-        called["metadata_records"] = metadata_records
-        called["provider_configs"] = provider_configs
-        return [BatchSubmissionResult(provider_batch_id="batch_1", status="completed")]
-
-    monkeypatch.setattr(
-        "mmirage.core.process.batch.status_checker.run_status_checker",
-        _fake_run_status_checker,
-    )
-
-    rc = status_checker.main(["--config", str(config_path)])
-
-    assert rc == 0
-    assert len(called["metadata_records"]) == 1
-    assert called["metadata_records"][0].provider == "openai"
-    assert "openai" in called["provider_configs"]
-
-
-def test_status_checker_main_returns_error_when_config_metadata_paths_missing(
-    tmp_path, monkeypatch
-):
-    from unittest.mock import patch
-
-    from mmirage.core.process.batch import status_checker
-
-    metadata_base = tmp_path / "batch_metadata.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(
-                name="openai_proc",
-                provider_config=OpenAIBatchConfig(
-                    metadata_output_path=str(metadata_base)
-                ),
-            )
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    with patch("mmirage.core.process.batch.status_checker.logger") as mock_logger:
-        rc = status_checker.main(["--config", str(config_path)])
-
-    assert rc == 1
-    assert mock_logger.exception.called
+    with pytest.raises(Exception, match=match):
+        status_checker.check_batches(_cfg(), [str(receipt)])

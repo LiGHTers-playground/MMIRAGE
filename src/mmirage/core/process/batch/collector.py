@@ -9,7 +9,6 @@ from the receipt submitted last is kept.
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import os
@@ -222,61 +221,3 @@ def collect_batches(
             f"Provider usage: {input_tokens} input tokens, {output_tokens} output tokens"
         )
     return 0
-
-
-def _build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Write every request's raw provider result to a JSONL file. Same as "
-            "`mmirage merge --export-jsonl`, without resuming the shards."
-        )
-    )
-    parser.add_argument(
-        "--metadata-path",
-        nargs="+",
-        help=(
-            "Path(s) to metadata JSONL receipt file(s). Supports multiple files. "
-            "When omitted, uses metadata_output_path from the config batch_api processor blocks "
-            "and resolves suffixed receipts like '<base>.text.<run>.jsonl'."
-        ),
-    )
-    parser.add_argument(
-        "--output-path",
-        required=True,
-        help="Path to write merged JSONL output.",
-    )
-    parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to the YAML configuration file",
-    )
-    return parser
-
-
-def main(argv: List[str] | None = None) -> int:
-    """Run the collector CLI.
-
-    Reads receipt metadata, resolves provider configs from the supplied MMIRAGE
-    configuration, and writes the merged JSONL output path passed on the command
-    line.
-    """
-    args = _build_arg_parser().parse_args(argv)
-    logging.basicConfig(level=logging.INFO)
-    from mmirage.config.load import load_mmirage_config
-
-    try:
-        return collect_batches(
-            load_mmirage_config(args.config),
-            args.output_path,
-            args.metadata_path,
-        )
-    except ValueError as exc:
-        logger.error(str(exc))
-        return 1
-    except Exception:
-        logger.exception("Collector failed")
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+import pytest
 from batch_fixtures import unit_provider_config
 
 from mmirage.config.openai_batch import OpenAIBatchConfig
@@ -478,206 +479,6 @@ def test_collect_and_merge_uses_openai_adapter_generated_text(tmp_path, monkeypa
     assert written == rows
 
 
-def test_collector_main_uses_config_and_records(tmp_path, monkeypatch):
-    from mmirage.core.process.batch import collector
-
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "provider": "openai",
-                "provider_batch_id": "batch_main",
-                "custom_id_to_source_index": {"c1": 0},
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "out.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
-        ]
-    )
-    captured = {}
-
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    def _fake_collect_and_merge(records, provider_configs, output_path_arg):
-        captured["records"] = records
-        captured["provider_configs"] = provider_configs
-        captured["output_path"] = output_path_arg
-        return [{"source_index": 0, "custom_id": "c1", "caption": "ok"}]
-
-    monkeypatch.setattr(
-        "mmirage.core.process.batch.collector.collect_and_merge",
-        _fake_collect_and_merge,
-    )
-
-    rc = collector.main(
-        [
-            "--metadata-path",
-            str(metadata_path),
-            "--output-path",
-            str(output_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-
-    assert rc == 0
-    assert len(captured["records"]) == 1
-    assert captured["records"][0].provider == "openai"
-    assert "openai" in captured["provider_configs"]
-    assert captured["output_path"] == str(output_path)
-
-
-def test_collector_main_uses_config_metadata_path_when_missing_cli_arg(
-    tmp_path, monkeypatch
-):
-    from mmirage.core.process.batch import collector
-
-    metadata_base = tmp_path / "batch_metadata.jsonl"
-    metadata_path = tmp_path / "batch_metadata.text.abc123.jsonl"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "provider": "openai",
-                "provider_batch_id": "batch_main",
-                "custom_id_to_source_index": {"c1": 0},
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "out.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(
-                name="openai_proc",
-                provider_config=OpenAIBatchConfig(
-                    metadata_output_path=str(metadata_base)
-                ),
-            )
-        ]
-    )
-    captured = {}
-
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    def _fake_collect_and_merge(records, provider_configs, output_path_arg):
-        captured["records"] = records
-        captured["provider_configs"] = provider_configs
-        captured["output_path"] = output_path_arg
-        return [{"source_index": 0, "custom_id": "c1", "caption": "ok"}]
-
-    monkeypatch.setattr(
-        "mmirage.core.process.batch.collector.collect_and_merge",
-        _fake_collect_and_merge,
-    )
-
-    rc = collector.main(
-        [
-            "--output-path",
-            str(output_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-
-    assert rc == 0
-    assert len(captured["records"]) == 1
-    assert captured["records"][0].provider == "openai"
-    assert "openai" in captured["provider_configs"]
-    assert captured["output_path"] == str(output_path)
-
-
-def test_collector_main_raises_when_config_metadata_paths_missing(
-    tmp_path, monkeypatch, caplog
-):
-    from mmirage.core.process.batch import collector
-
-    metadata_base = tmp_path / "batch_metadata.jsonl"
-    output_path = tmp_path / "out.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(
-                name="openai_proc",
-                provider_config=OpenAIBatchConfig(
-                    metadata_output_path=str(metadata_base)
-                ),
-            )
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    rc = collector.main(
-        [
-            "--output-path",
-            str(output_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-    assert rc == 1
-    assert (
-        "No metadata receipts matched config metadata_output_path patterns"
-        in caplog.text
-    )
-
-
-def test_collector_main_raises_when_metadata_provider_missing_in_config(
-    tmp_path, monkeypatch, caplog
-):
-    from mmirage.core.process.batch import collector
-
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "provider": "mistral",
-                "provider_batch_id": "batch_mistral",
-                "custom_id_to_source_index": {"m1": 0},
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "out.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    # Config intentionally only defines openai, not mistral.
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(name="openai_proc", provider_config=OpenAIBatchConfig())
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    rc = collector.main(
-        [
-            "--metadata-path",
-            str(metadata_path),
-            "--output-path",
-            str(output_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-    assert rc == 1
-    assert "which no batch_api processor in the config uses" in caplog.text
-
-
 def test_collect_and_merge_routes_multiple_providers(
     tmp_path, monkeypatch, unit_provider
 ):
@@ -758,51 +559,6 @@ def test_collect_and_merge_routes_multiple_providers(
     assert [row["generated_text"] for row in rows] == ["unit", "openai"]
     assert ("batch_openai", "openai") in adapters["openai"].calls
     assert ("batch_unit", "unit") in adapters["unit"].calls
-
-
-def test_collector_main_raises_for_ambiguous_unnamed_receipt(
-    tmp_path, monkeypatch, caplog
-):
-    from mmirage.core.process.batch import collector
-
-    metadata_path = tmp_path / "receipts.jsonl"
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "provider": "openai",
-                "provider_batch_id": "batch_1",
-                "custom_id_to_source_index": {"c1": 0},
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    output_path = tmp_path / "out.jsonl"
-    config_path = tmp_path / "dummy.yaml"
-    config_path.write_text("processors: []\n", encoding="utf-8")
-
-    # A receipt without a processor name is matched by provider, which is
-    # ambiguous once two batch_api processors use that provider.
-    cfg = SimpleNamespace(
-        processors=[
-            SimpleNamespace(name="first", provider_config=OpenAIBatchConfig()),
-            SimpleNamespace(name="second", provider_config=OpenAIBatchConfig()),
-        ]
-    )
-    monkeypatch.setattr("mmirage.config.load.load_mmirage_config", lambda path: cfg)
-
-    rc = collector.main(
-        [
-            "--metadata-path",
-            str(metadata_path),
-            "--output-path",
-            str(output_path),
-            "--config",
-            str(config_path),
-        ]
-    )
-    assert rc == 1
-    assert "2 batch_api processors use its provider" in caplog.text
 
 
 def test_collect_and_merge_keeps_one_row_per_position(tmp_path, monkeypatch):
@@ -901,3 +657,75 @@ def test_collect_and_merge_keeps_earlier_success_over_newer_error(
     )
 
     assert [row.get("generated_text") for row in rows] == ["first"]
+
+
+def _write_receipt(path, provider="openai", batch_id="batch_main"):
+    record = {"provider": provider, "provider_batch_id": batch_id}
+    record["custom_id_to_source_index"] = {"c1": 0}
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+
+def _cfg(*names, metadata_output_path=None):
+    config = OpenAIBatchConfig(metadata_output_path=metadata_output_path)
+    return SimpleNamespace(
+        processors=[SimpleNamespace(name=n, provider_config=config) for n in names]
+    )
+
+
+@pytest.mark.parametrize("from_config", [False, True])
+def test_collect_batches_reads_receipts_given_or_found_from_config(
+    tmp_path, monkeypatch, from_config
+):
+    from mmirage.core.process.batch import collector
+
+    receipt = tmp_path / "batch_metadata.text.abc123.jsonl"
+    _write_receipt(receipt)
+    cfg = _cfg(
+        "openai_proc", metadata_output_path=str(tmp_path / "batch_metadata.jsonl")
+    )
+    captured = {}
+
+    def _fake_collect_and_merge(records, provider_configs, output_path):
+        captured.update(records=records, configs=provider_configs, out=output_path)
+        return [{"source_index": 0, "custom_id": "c1", "caption": "ok"}]
+
+    monkeypatch.setattr(collector, "collect_and_merge", _fake_collect_and_merge)
+    out = str(tmp_path / "out.jsonl")
+    paths = None if from_config else [str(receipt)]
+
+    assert collector.collect_batches(cfg, out, paths) == 0
+    assert [r.provider for r in captured["records"]] == ["openai"]
+    assert "openai" in captured["configs"]
+    assert captured["out"] == out
+
+
+def test_collect_batches_raises_when_no_receipt_matches_the_config(tmp_path):
+    from mmirage.core.process.batch import collector
+    from mmirage.core.process.batch.metadata_paths import NoMetadataReceiptsError
+
+    cfg = _cfg(
+        "openai_proc", metadata_output_path=str(tmp_path / "batch_metadata.jsonl")
+    )
+    with pytest.raises(NoMetadataReceiptsError, match="No metadata receipts matched"):
+        collector.collect_batches(cfg, str(tmp_path / "out.jsonl"))
+
+
+@pytest.mark.parametrize(
+    "provider,names,match",
+    [
+        ("mistral", ["openai_proc"], "which no batch_api processor in the config uses"),
+        ("openai", ["first", "second"], "2 batch_api processors use its provider"),
+    ],
+    ids=["unknown-provider", "ambiguous-unnamed-receipt"],
+)
+def test_collect_batches_rejects_receipts_it_cannot_route(
+    tmp_path, provider, names, match
+):
+    from mmirage.core.process.batch import collector
+
+    receipt = tmp_path / "receipts.jsonl"
+    _write_receipt(receipt, provider=provider)
+    with pytest.raises(ValueError, match=match):
+        collector.collect_batches(
+            _cfg(*names), str(tmp_path / "out.jsonl"), [str(receipt)]
+        )
