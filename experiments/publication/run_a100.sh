@@ -58,10 +58,13 @@ export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 want scaling && rm -rf "$REPO_ROOT/experiments/scaling/results/a100"
 want text && rm -rf "$REPO_ROOT/experiments/text_shortening/results_a100"
 want vlm && rm -rf "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
-want overhead && rm -rf "$REPO_ROOT/experiments/sglang_overhead/results/a100"
+want overhead && rm -rf "$REPO_ROOT/experiments/sglang_overhead/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n250" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n500"
 if want scaling; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite; fi
 if want text; then python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite; fi
 if want vlm; then python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite; fi
 TEXT_MODEL_REV="$(python -c 'import json; print(json.load(open("experiments/scaling/workload/model_revisions.json"))["Qwen/Qwen3-4B"])')"
-if want overhead; then python "$OVERHEAD_RUN" --workload-dir "$OVERHEAD_WORKLOAD" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"; fi
+if want overhead; then
+  python "$OVERHEAD_RUN" --workload-dir "$OVERHEAD_WORKLOAD" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"
+  for n in 250 500; do python "$OVERHEAD_RUN" --workload-dir "$REPO_ROOT/experiments/sglang_overhead/workload_n$n" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100_n$n" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"; done
+fi
 echo "=== A100 publication suite complete ==="

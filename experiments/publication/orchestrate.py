@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import subprocess
+import time
 import sys
 from pathlib import Path
 from typing import Any, Iterable
@@ -118,7 +119,7 @@ def _with_warmup(command: list[str], warmup_root: Path) -> list[list[str]]:
 
 
 def scaling_plan(hardware: str, repetitions: int, overwrite: bool) -> list[dict[str, Any]]:
-    points = [1, 2, 4] if hardware == "h100" else [4]
+    points = [1, 2, 4]
     hardware_dir = "h100" if hardware == "h100" else "a100"
     units: list[dict[str, Any]] = []
     for gpu_count in points:
@@ -301,18 +302,42 @@ def build_plan(stage: str, hardware: str, repetitions: int, overwrite: bool) -> 
     raise ValueError(stage)
 
 
-def execute(plan: list[dict[str, Any]], dry_run: bool) -> None:
+STATUS_FILE = REPO_ROOT / "experiments" / "publication" / "status.json"
+
+
+def _status_update(key: str, state: str) -> None:
+    """Record a unit's state in status.json (completed, running, failed), for resuming."""
+    status = json.loads(STATUS_FILE.read_text()) if STATUS_FILE.exists() else {}
+    status[key] = {"state": state, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    STATUS_FILE.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n")
+
+
+def execute(plan: list[dict[str, Any]], dry_run: bool, hardware: str = "h100") -> None:
+    resume = os.environ.get("PUBLICATION_RESUME") == "1"
+    done = json.loads(STATUS_FILE.read_text()) if STATUS_FILE.exists() else {}
     for unit in plan:
         label = "/".join(str(unit[k]) for k in ("stage", "framework") if k in unit)
         if "condition" in unit:
             label += "/" + str(unit["condition"])
         if "gpu_count" in unit:
             label += f"/{unit['gpu_count']}gpu"
+        key = f"{hardware}:{label}"
+        if resume and done.get(key, {}).get("state") == "completed":
+            print(f"publication: {label} (completed earlier, skipped)")
+            continue
         print(f"publication: {label}")
+        if not dry_run:
+            _status_update(key, "running")
         for command in unit["commands"]:
             print("  " + " ".join(command))
             if not dry_run:
-                subprocess.run(command, cwd=str(REPO_ROOT), check=True)
+                try:
+                    subprocess.run(command, cwd=str(REPO_ROOT), check=True)
+                except subprocess.CalledProcessError:
+                    _status_update(key, "failed")
+                    raise
+        if not dry_run:
+            _status_update(key, "completed")
 
 
 def main() -> int:
@@ -332,7 +357,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(plan, indent=2, sort_keys=True))
         return 0
-    execute(plan, args.dry_run)
+    execute(plan, args.dry_run, args.hardware)
     return 0
 
 

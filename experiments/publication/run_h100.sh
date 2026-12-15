@@ -65,6 +65,8 @@ python "$REPO_ROOT/experiments/scaling/scripts/prepare_workload.py" --output-dir
 python "$REPO_ROOT/experiments/text_shortening/scripts/prepare_workload.py" --output-dir "$REPO_ROOT/experiments/text_shortening/workload"
 python "$REPO_ROOT/experiments/vlm_enrichment/scripts/prepare_workload.py" --output-dir "$REPO_ROOT/experiments/vlm_enrichment/workload"
 python "$REPO_ROOT/experiments/sglang_overhead/scripts/prepare_workload.py" --output-dir "$REPO_ROOT/experiments/sglang_overhead/workload" --num-rows 1000
+# Smaller overhead workloads (first 250 and 500 prompts) to separate fixed from per-row cost.
+for n in 250 500; do python "$REPO_ROOT/experiments/sglang_overhead/scripts/prepare_workload.py" --output-dir "$REPO_ROOT/experiments/sglang_overhead/workload_n$n" --num-rows $n; done
 
 echo "=== Prefetching exact model snapshots outside timed regions ==="
 MODEL_REVISIONS="$REPO_ROOT/experiments/scaling/workload/model_revisions.json"
@@ -91,13 +93,18 @@ PY
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 
+if [[ "${PUBLICATION_RESUME:-0}" != 1 ]]; then
 echo "=== Clearing prior publication outputs only after preparation passed ==="
 rm -rf "$REPO_ROOT/experiments/scaling/results/h100" \
        "$REPO_ROOT/experiments/text_shortening/results" \
        "$REPO_ROOT/experiments/vlm_enrichment/results" \
        "$REPO_ROOT/experiments/recovery/results" \
-       "$REPO_ROOT/experiments/sglang_overhead/results/h100"
+       "$REPO_ROOT/experiments/sglang_overhead/results/h100" \
+       "$REPO_ROOT/experiments/sglang_overhead/results/h100_n250" \
+       "$REPO_ROOT/experiments/sglang_overhead/results/h100_n500"
 for d in "$MMIRAGE_RECOVERY_ROOT/runs" "$MMIRAGE_RECOVERY_ROOT/native_competitors" "$MMIRAGE_RECOVERY_ROOT/results"; do [[ -d "$d" ]] && rm -rf "$d"; done
+rm -f "$REPO_ROOT/experiments/publication/status.json"
+fi
 
 python "$ORCH" --stage scaling --hardware h100 --repetitions 3 --overwrite
 python "$ORCH" --stage recovery --repetitions 3 --overwrite
@@ -120,5 +127,6 @@ python "$ORCH" --stage text --repetitions 3 --overwrite
 python "$ORCH" --stage vlm --repetitions 3 --overwrite
 TEXT_MODEL_REV="$(python -c 'import json; print(json.load(open("experiments/scaling/workload/model_revisions.json"))["Qwen/Qwen3-4B"])')"
 python "$OVERHEAD_RUN" --workload-dir "$REPO_ROOT/experiments/sglang_overhead/workload" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/h100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"
+for n in 250 500; do python "$OVERHEAD_RUN" --workload-dir "$REPO_ROOT/experiments/sglang_overhead/workload_n$n" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/h100_n$n" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"; done
 echo "=== H100 publication suite complete ==="
 echo "For a separate A100 node, copy/share experiments/scaling/workload/ and experiments/sglang_overhead/workload/."
