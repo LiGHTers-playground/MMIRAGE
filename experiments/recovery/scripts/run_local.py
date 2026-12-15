@@ -340,6 +340,13 @@ def handle_run_condition(args: argparse.Namespace) -> int:
         summary["mmirage_retryable_shards_after_phase"] = failed
         unexpected = sorted(set(failed) - set(fail_shards))
         summary["unexpected_failed_shards"] = unexpected
+        survived = sorted(set(fail_shards) - set(failed))
+        if survived:
+            # A shard that finished before its kill makes the condition a no-failure run in disguise.
+            raise RuntimeError(
+                f"shard(s) {survived} completed before the kill at {kill_after}; "
+                "the failure was not injected, pass a smaller --kill-after-seconds"
+            )
         write_json(rd / "controller" / "phase_initial.json", summary)
         if fail_shards:
             snapshot_completed(args, args.condition, args.rep, cfg, "before_retry")
