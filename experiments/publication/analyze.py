@@ -227,6 +227,10 @@ def macros(data: Dict[str, Any]) -> List[str]:
                 if "speedup" in m:
                     put(f"{p}{c}{w}Speedup", f"{m['speedup']:.2f}")
                     put(f"{p}{c}{w}Efficiency", f"{100 * m['efficiency']:.1f}")
+            one, four = by_gpu.get(1, {}), by_gpu.get(4, {})
+            for key, name in (("wh_per_1k", "EnergyRise"), ("gpu_s_per_1k", "GPUsRise")):
+                if one.get(key) and four.get(key):
+                    put(f"{p}{c}Four{name}", f"{100 * (four[key]['mean'] / one[key]['mean'] - 1):.0f}")
         mm4 = sc.get("mmirage", {}).get(4, {}).get("rows_s")
         d4 = sc.get("raw_sglang", {}).get(4, {}).get("rows_s")
         if mm4 and d4:
