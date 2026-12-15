@@ -1,12 +1,11 @@
 """Receiver-side helper to check provider batch status from metadata receipts.
 
-Designed for CLI use against JSONL receipt files. Skips malformed lines and
+Used by `mmirage check` on JSONL receipt files. Skips malformed lines and
 missing keys to keep status checks resilient to partial metadata corruption.
 """
 
 from __future__ import annotations
 
-import argparse
 import logging
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
@@ -129,45 +128,3 @@ def check_batches(
         if result.status == "failed":
             return 1
     return 0
-
-
-def _build_arg_parser() -> argparse.ArgumentParser:
-    """Build the CLI parser for the status-check entry point."""
-    parser = argparse.ArgumentParser(
-        description="Check provider batch statuses from metadata receipts."
-    )
-    parser.add_argument(
-        "--metadata-path",
-        nargs="+",
-        help=(
-            "Path(s) to metadata JSONL receipt file(s). Supports multiple files. "
-            "When omitted, uses metadata_output_path from the config batch_api processor blocks "
-            "and resolves suffixed receipts like '<base>.text.<run>.jsonl'."
-        ),
-    )
-    parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to the YAML configuration file",
-    )
-    return parser
-
-
-def main(argv: List[str] | None = None) -> int:
-    """CLI entry point that returns a process-style status code.
-
-    Returns 0 on success or no batches found, and 1 on configuration or
-    provider resolution failures.
-    """
-    args = _build_arg_parser().parse_args(argv)
-    from mmirage.config.load import load_mmirage_config
-
-    try:
-        return check_batches(load_mmirage_config(args.config), args.metadata_path)
-    except Exception:
-        logger.exception("Status checker failed")
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
