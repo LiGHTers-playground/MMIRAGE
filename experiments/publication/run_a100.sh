@@ -3,8 +3,15 @@
 # Reuses the exact scaling, text, VLM and SGLang-overhead workloads produced on H100.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$REPO_ROOT"
-DRY_RUN=0
-case "${1:-}" in "") ;; --dry-run) DRY_RUN=1 ;; *) echo "usage: bash experiments/publication/run_a100.sh [--dry-run]" >&2; exit 2 ;; esac
+DRY_RUN=0; STAGES="scaling text vlm overhead"
+while [[ $# -gt 0 ]]; do case "$1" in
+  --dry-run) DRY_RUN=1; shift ;;
+  --stages) STAGES="${2//,/ }"; shift 2 ;;  # e.g. --stages text,vlm
+  *) echo "usage: bash experiments/publication/run_a100.sh [--dry-run] [--stages scaling,text,vlm,overhead]" >&2; exit 2 ;;
+esac; done
+for st in $STAGES; do case "$st" in scaling|text|vlm|overhead) ;; *) echo "unknown stage: $st" >&2; exit 2 ;; esac; done
+want() { [[ " $STAGES " == *" $1 "* ]]; }
+echo "A100 stages: $STAGES"
 export SETUPTOOLS_USE_DISTUTILS=local TOKENIZERS_PARALLELISM=false
 export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
 DATATROVE_PYTHON="${MMIRAGE_DATATROVE_PYTHON:-$REPO_ROOT/.venv-datatrove/bin/python}"; NEMO_PYTHON="${MMIRAGE_NEMO_CURATOR_PYTHON:-$REPO_ROOT/.venv-nemo_curator/bin/python}"
@@ -45,13 +52,16 @@ chmod +x "$dest"; }
 make_python_wrapper "$DATATROVE_PYTHON" "$WRAPPER_DIR/datatrove-python"; make_python_wrapper "$NEMO_PYTHON" "$WRAPPER_DIR/nemo-python"
 export MMIRAGE_DATATROVE_PYTHON="$WRAPPER_DIR/datatrove-python" MMIRAGE_NEMO_CURATOR_PYTHON="$WRAPPER_DIR/nemo-python"
 ORCH="$REPO_ROOT/experiments/publication/orchestrate.py"; OVERHEAD_RUN="$REPO_ROOT/experiments/sglang_overhead/scripts/run.py"
-if [[ "$DRY_RUN" -eq 1 ]]; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite --dry-run; python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite --dry-run; python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite --dry-run; echo "overhead-plan: raw_sglang + mmirage_sglang, 3 reps, GPU0, concurrency64, max_tokens1024"; exit 0; fi
+if [[ "$DRY_RUN" -eq 1 ]]; then for st in scaling text vlm; do want $st && python "$ORCH" --stage $st --hardware a100 --repetitions 3 --overwrite --dry-run; done; want overhead && echo "overhead-plan: raw_sglang + mmirage_sglang, 3 reps, GPU0, concurrency64, max_tokens1024"; exit 0; fi
 python "$REPO_ROOT/experiments/publication/prefetch_models.py" --models Qwen/Qwen3-4B Qwen/Qwen3-VL-4B-Instruct --expected-json "$SCALING_WORKLOAD/model_revisions.json" --output-json "$SCALING_WORKLOAD/a100_model_prefetch.json"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-rm -rf "$REPO_ROOT/experiments/scaling/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100" "$REPO_ROOT/experiments/text_shortening/results_a100" "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
-python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite
-python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite
-python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite
+want scaling && rm -rf "$REPO_ROOT/experiments/scaling/results/a100"
+want text && rm -rf "$REPO_ROOT/experiments/text_shortening/results_a100"
+want vlm && rm -rf "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
+want overhead && rm -rf "$REPO_ROOT/experiments/sglang_overhead/results/a100"
+if want scaling; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite; fi
+if want text; then python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite; fi
+if want vlm; then python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite; fi
 TEXT_MODEL_REV="$(python -c 'import json; print(json.load(open("experiments/scaling/workload/model_revisions.json"))["Qwen/Qwen3-4B"])')"
-python "$OVERHEAD_RUN" --workload-dir "$OVERHEAD_WORKLOAD" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"
+if want overhead; then python "$OVERHEAD_RUN" --workload-dir "$OVERHEAD_WORKLOAD" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/a100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"; fi
 echo "=== A100 publication suite complete ==="
