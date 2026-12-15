@@ -98,6 +98,25 @@ def _recovery_root() -> str:
     return os.environ.get("MMIRAGE_RECOVERY_ROOT", "/workspace/mmirage-recovery")
 
 
+def _with_warmup(command: list[str], warmup_root: Path) -> list[list[str]]:
+    """Prefix a timed command with one discarded warm-up repetition.
+
+    The first run of an engine on a node pays one-off costs (cold weight page
+    cache, kernel/compile caches), which made repetition 1 far slower than
+    repetitions 2-3 for several frameworks. The warm-up runs the same command
+    once, writing to ``warmup_root`` so its results never reach the tables.
+    """
+    warm = list(command)
+    for flag, value in (("--repetitions", "1"), ("--output-root", str(warmup_root))):
+        if flag in warm:
+            warm[warm.index(flag) + 1] = value
+        else:
+            warm += [flag, value]
+    if "--overwrite" not in warm:
+        warm.append("--overwrite")
+    return [warm, command]
+
+
 def scaling_plan(hardware: str, repetitions: int, overwrite: bool) -> list[dict[str, Any]]:
     points = [1, 2, 4] if hardware == "h100" else [4]
     hardware_dir = "h100" if hardware == "h100" else "a100"
@@ -135,7 +154,8 @@ def scaling_plan(hardware: str, repetitions: int, overwrite: bool) -> list[dict[
                 ]
             if overwrite:
                 command.append("--overwrite")
-            units.append({"stage": "scaling", "hardware": hardware, "framework": framework, "gpu_count": gpu_count, "physical_gpus": gpus, "commands": [command]})
+            warmup_root = SCALING / "warmup" / hardware_dir / framework / f"gpu_{gpu_count}"
+            units.append({"stage": "scaling", "hardware": hardware, "framework": framework, "gpu_count": gpu_count, "physical_gpus": gpus, "commands": _with_warmup(command, warmup_root)})
     return units
 
 
@@ -201,7 +221,7 @@ def text_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
     ]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "text", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": [mm]}]
+    units = [{"stage": "text", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, TEXT / "warmup" / "mmirage")}]
     for framework in ["datatrove", "nemo_curator"]:
         command = [
             _native_python(framework), str(SCALING / "scripts" / f"run_{framework}_scaling.py"),
@@ -214,7 +234,7 @@ def text_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
         ]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "text", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": [command]})
+        units.append({"stage": "text", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, TEXT / "warmup" / framework)})
     return units
 
 
@@ -227,7 +247,7 @@ def vlm_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
     ]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "vlm", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": [mm]}]
+    units = [{"stage": "vlm", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, VLM / "warmup" / "mmirage")}]
     for framework in ["sglang", "datatrove", "nemo_curator"]:
         command = [
             sys.executable, str(VLM / "scripts" / "run_native_vlm_competitor.py"),
@@ -244,7 +264,7 @@ def vlm_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
             command += ["--worker-python", _native_python(framework)]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "vlm", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": [command]})
+        units.append({"stage": "vlm", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, VLM / "warmup" / framework)})
     return units
 
 
