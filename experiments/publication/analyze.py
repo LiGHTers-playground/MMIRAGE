@@ -136,6 +136,50 @@ def overhead(hw: str) -> Dict[str, Any]:
             }
         raw, mm = paths["raw_sglang"], paths["mmirage_sglang"]
         d: Dict[str, Any] = {"n": n, "paths": paths}
+        # Each repetition runs raw then MMIRAGE against the same server: pair them.
+        by_rep: Dict[str, Dict[str, Dict[str, str]]] = {}
+        for r in rows:
+            by_rep.setdefault(r["repetition"], {})[r["path"]] = r
+        pairs = [v for v in by_rep.values() if len(v) == 2]
+        dw = [
+            num(v["mmirage_sglang"]["measured_wall_seconds"])
+            - num(v["raw_sglang"]["measured_wall_seconds"])
+            for v in pairs
+        ]
+        de = [
+            num(v["mmirage_sglang"]["gpu_energy_wh"])
+            - num(v["raw_sglang"]["gpu_energy_wh"])
+            for v in pairs
+        ]
+        d["paired"] = {
+            "n_pairs": len(pairs),
+            "delta_wall_s": mean_sd(dw),
+            "delta_energy_wh": mean_sd(de),
+            "energy_pct": mean_sd(
+                [
+                    100
+                    * (
+                        num(v["mmirage_sglang"]["gpu_energy_wh"])
+                        / num(v["raw_sglang"]["gpu_energy_wh"])
+                        - 1
+                    )
+                    for v in pairs
+                ]
+            ),
+            "loss_pct": mean_sd(
+                [
+                    100
+                    * (
+                        1
+                        - num(v["raw_sglang"]["measured_wall_seconds"])
+                        / num(v["mmirage_sglang"]["measured_wall_seconds"])
+                    )
+                    for v in pairs
+                ]
+            ),
+            "pairs_mm_more_energy": sum(x > 0 for x in de),
+            "pairs_mm_slower": sum(x > 0 for x in dw),
+        }
         if raw["wall_s"] and mm["wall_s"]:
             wr, wm = raw["wall_s"]["mean"], mm["wall_s"]["mean"]
             d["delta_wall_s"] = wm - wr
@@ -201,6 +245,9 @@ def fmt(m: Optional[Dict[str, float]], digits: int = 2, sd: bool = True) -> str:
     if not m:
         return "--"
     if sd:
+        # A non-zero s.d. is never rounded to zero: add digits until it shows.
+        while m["sd"] > 0 and round(m["sd"], digits) == 0 and digits < 4:
+            digits += 1
         return f"{m['mean']:.{digits}f}\\(\\pm\\){m['sd']:.{digits}f}"
     return f"{m['mean']:.{digits}f}"
 
@@ -220,7 +267,13 @@ def macros(data: Dict[str, Any]) -> List[str]:
                 put(f"{p}{c}{w}Rows", fmt(m["rows_s"]))
                 put(f"{p}{c}{w}Wall", fmt(m["wall_s"]))
                 put(f"{p}{c}{w}Energy", fmt(m["energy_wh"], 1))
-                put(f"{p}{c}{w}WhPerK", fmt(m["wh_per_1k"], 2, sd=False))
+                put(f"{p}{c}{w}WhPerK", fmt(m["wh_per_1k"], 2))
+                if m.get("load_s") and m.get("wall_s"):
+                    put(
+                        f"{p}{c}{w}LoadShare",
+                        f"{100 * m['load_s']['mean'] / m['wall_s']['mean']:.0f}",
+                    )
+                    put(f"{p}{c}{w}LoadSec", f"{m['load_s']['mean']:.0f}")
                 put(f"{p}{c}{w}GPUsPerK", fmt(m["gpu_s_per_1k"], 1, sd=False))
                 put(f"{p}{c}{w}Power", fmt(m["power_w"], 0, sd=False))
                 put(f"{p}{c}{w}TokPerRow", fmt(m["tok_per_row"], 0, sd=False))
@@ -228,9 +281,15 @@ def macros(data: Dict[str, Any]) -> List[str]:
                     put(f"{p}{c}{w}Speedup", f"{m['speedup']:.2f}")
                     put(f"{p}{c}{w}Efficiency", f"{100 * m['efficiency']:.1f}")
             one, four = by_gpu.get(1, {}), by_gpu.get(4, {})
-            for key, name in (("wh_per_1k", "EnergyRise"), ("gpu_s_per_1k", "GPUsRise")):
+            for key, name in (
+                ("wh_per_1k", "EnergyRise"),
+                ("gpu_s_per_1k", "GPUsRise"),
+            ):
                 if one.get(key) and four.get(key):
-                    put(f"{p}{c}Four{name}", f"{100 * (four[key]['mean'] / one[key]['mean'] - 1):.0f}")
+                    put(
+                        f"{p}{c}Four{name}",
+                        f"{100 * (four[key]['mean'] / one[key]['mean'] - 1):.0f}",
+                    )
         mm4 = sc.get("mmirage", {}).get(4, {}).get("rows_s")
         d4 = sc.get("raw_sglang", {}).get(4, {}).get("rows_s")
         if mm4 and d4:
@@ -246,7 +305,7 @@ def macros(data: Dict[str, Any]) -> List[str]:
                 put(f"{tp}{tcode}{c}Wall", fmt(m["wall_s"]))
                 put(
                     f"{tp}{tcode}{c}WhPerK",
-                    fmt(m["wh_per_1k"], 2 if tcode == "Text" else 1, sd=False),
+                    fmt(m["wh_per_1k"], 2 if tcode == "Text" else 1),
                 )
                 put(f"{tp}{tcode}{c}TokPerRow", fmt(m["tok_per_row"], 0, sd=False))
         ov = data["overhead"].get(hw, {})
@@ -263,9 +322,40 @@ def macros(data: Dict[str, Any]) -> List[str]:
             ):
                 if key in d:
                     put(f"Ovh{p}{nw}{name}", f"{d[key]:.{digits}f}")
+        for n, d in ov.items():
+            if n == "fit" or "paired" not in d:
+                continue
+            pd = d["paired"]
+            for key, name, digits in (
+                ("delta_wall_s", "DeltaSecPaired", 1),
+                ("delta_energy_wh", "DeltaWhPaired", 2),
+                ("energy_pct", "EnergyPctPaired", 1),
+                ("loss_pct", "LossPaired", 1),
+            ):
+                put(f"Ovh{p}{N_WORD[n]}{name}", fmt(pd[key], digits))
+        allp = [d["paired"] for n, d in ov.items() if n != "fit" and "paired" in d]
+        if allp:
+            put(f"Ovh{p}PairsTotal", str(sum(x["n_pairs"] for x in allp)))
+            put(
+                f"Ovh{p}PairsMoreEnergy",
+                str(sum(x["pairs_mm_more_energy"] for x in allp)),
+            )
+            put(f"Ovh{p}PairsSlower", str(sum(x["pairs_mm_slower"] for x in allp)))
         if "fit" in ov:
             put(f"Ovh{p}FixedSec", f"{ov['fit']['a_s']:.1f}")
             put(f"Ovh{p}PerRowMs", f"{ov['fit']['b_ms_per_row']:.1f}")
+    rises = []
+    for hw in HW_PREFIX:
+        for fw, by_gpu in data["scaling"].get(hw, {}).items():
+            one, four = (
+                by_gpu.get(1, {}).get("wh_per_1k"),
+                by_gpu.get(4, {}).get("wh_per_1k"),
+            )
+            if one and four:
+                rises.append(100 * (four["mean"] / one["mean"] - 1))
+    if rises:
+        put("EnergyRiseMin", f"{min(rises):.0f}")
+        put("EnergyRiseMax", f"{max(rises):.0f}")
     rec = data["recovery"]
     for cond, name in (
         ("baseline", "Baseline"),
@@ -295,6 +385,7 @@ def figures(data: Dict[str, Any], out_dir: Path) -> None:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
 
     out_dir.mkdir(parents=True, exist_ok=True)
     colors = {
@@ -304,45 +395,26 @@ def figures(data: Dict[str, Any], out_dir: Path) -> None:
         "Nemo": "#548235",
     }
     markers = {"MM": "o", "Direct": "s", "Data": "^", "Nemo": "D"}
+    style = {"h100": ("-", True), "a100": ("--", False)}  # line style, filled marker
     plt.rcParams.update(
-        {"font.size": 8, "axes.spines.top": False, "axes.spines.right": False}
+        {"font.size": 9, "axes.spines.top": False, "axes.spines.right": False}
     )
 
-    # Figure A: strong scaling, one panel per accelerator.
-    hws = [hw for hw in ("h100", "a100") if data["scaling"].get(hw)]
-    fig, axes = plt.subplots(1, len(hws), figsize=(3.3 * len(hws), 2.3), squeeze=False)
-    for ax, hw in zip(axes[0], hws):
-        for fw, by_gpu in data["scaling"][hw].items():
-            c = FW_CODE[fw]
-            gs = [g for g in by_gpu if by_gpu[g]["rows_s"]]
-            ax.errorbar(
-                gs,
-                [by_gpu[g]["rows_s"]["mean"] for g in gs],
-                yerr=[by_gpu[g]["rows_s"]["sd"] for g in gs],
-                marker=markers[c],
-                color=colors[c],
-                label=FW_LABEL[c],
-                capsize=2,
-                lw=1,
-                ms=4,
-            )
-        ax.set_xticks([1, 2, 4])
-        ax.set_xlabel("GPUs")
-        ax.set_ylabel("rows/s")
-        ax.set_title(hw.upper())
-    axes[0][0].legend(frameon=False, fontsize=7)
-    fig.tight_layout()
-    fig.savefig(out_dir / "fig_scaling.pdf")
-    plt.close(fig)
-
-    # Figure B: GPU-seconds and GPU energy per 1,000 rows against GPU count.
-    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.3))
-    for hw, ls in (("h100", "-"), ("a100", "--")):
+    # Scaling: throughput, allocated GPU time and GPU energy per 1,000 rows, both accelerators.
+    panels = (
+        ("rows_s", "Rows per second"),
+        ("gpu_s_per_1k", "GPU-s per 1k rows"),
+        ("wh_per_1k", "GPU energy per 1k rows (Wh)"),
+    )
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.5))
+    for hw in ("h100", "a100"):
+        ls, filled = style[hw]
         for fw, by_gpu in data["scaling"].get(hw, {}).items():
             c = FW_CODE[fw]
-            gs = [g for g in by_gpu if by_gpu[g]["gpu_s_per_1k"]]
-            for ax, key in zip(axes, ("gpu_s_per_1k", "wh_per_1k")):
-                pts = [(g, by_gpu[g][key]) for g in gs if by_gpu[g][key]]
+            for ax, (key, _) in zip(axes, panels):
+                pts = [
+                    (g, by_gpu[g][key]) for g in sorted(by_gpu) if by_gpu[g].get(key)
+                ]
                 if pts:
                     ax.errorbar(
                         [g for g, _ in pts],
@@ -352,51 +424,84 @@ def figures(data: Dict[str, Any], out_dir: Path) -> None:
                         color=colors[c],
                         ls=ls,
                         capsize=2,
-                        lw=1,
-                        ms=4,
-                        label=f"{FW_LABEL[c]} ({hw.upper()})",
+                        lw=1.2,
+                        ms=5,
+                        zorder=4 if c == "MM" else 2,
+                        mfc=colors[c] if filled else "white",
                     )
-    axes[0].set_ylabel("GPU-seconds per 1,000 rows")
-    axes[1].set_ylabel("GPU energy (Wh) per 1,000 rows")
-    for ax in axes:
+    for ax, (_, label) in zip(axes, panels):
         ax.set_xticks([1, 2, 4])
         ax.set_xlabel("GPUs")
-    axes[1].legend(frameon=False, fontsize=6)
-    fig.tight_layout()
-    fig.savefig(out_dir / "fig_resource_energy.pdf")
+        ax.set_ylabel(label)
+    handles = [
+        Line2D(
+            [], [], color=colors[c], marker=markers[c], ls="", ms=6, label=FW_LABEL[c]
+        )
+        for c in ("MM", "Direct", "Data", "Nemo")
+    ]
+    handles += [
+        Line2D([], [], color="k", ls="-", marker="o", ms=5, label="H100"),
+        Line2D([], [], color="k", ls="--", marker="o", mfc="white", ms=5, label="A100"),
+    ]
+    fig.legend(
+        handles=handles,
+        loc="lower center",
+        ncol=6,
+        frameon=False,
+        fontsize=8.5,
+        bbox_to_anchor=(0.5, -0.02),
+    )
+    fig.tight_layout(rect=(0, 0.09, 1, 1))
+    fig.savefig(out_dir / "fig_scaling.pdf")
     plt.close(fig)
 
-    # Figure D: endpoint-matched overhead against workload size.
-    fig, axes = plt.subplots(1, 2, figsize=(6.6, 2.2))
+    # Endpoint-matched overhead: paired differences, mean and s.d. over three pairs.
+    fig, axes = plt.subplots(2, 1, figsize=(3.3, 3.9), sharex=True)
     for hw, mk in (("h100", "o"), ("a100", "s")):
-        ov = {n: d for n, d in data["overhead"].get(hw, {}).items() if n != "fit"}
-        ns = sorted(n for n in ov if "delta_wall_s" in ov[n])
+        ov = {
+            n: d
+            for n, d in data["overhead"].get(hw, {}).items()
+            if n != "fit" and "paired" in d
+        }
+        ns = sorted(ov)
         if not ns:
             continue
-        axes[0].plot(
-            ns, [ov[n]["delta_wall_s"] for n in ns], marker=mk, label=hw.upper()
-        )
-        axes[1].plot(
+        pr = [ov[n]["paired"] for n in ns]
+        axes[0].errorbar(
             ns,
-            [ov[n].get("energy_overhead_pct") for n in ns],
+            [x["delta_wall_s"]["mean"] for x in pr],
+            yerr=[x["delta_wall_s"]["sd"] for x in pr],
             marker=mk,
-            label=f"{hw.upper()} energy",
+            capsize=2,
+            lw=1.2,
+            color="black" if hw == "h100" else "#8c8c8c",
+            label=hw.upper(),
         )
-        axes[1].plot(
-            ns,
-            [ov[n]["throughput_loss_pct"] for n in ns],
-            marker=mk,
-            ls="--",
-            label=f"{hw.upper()} throughput loss",
-        )
-    axes[0].set_ylabel("MMIRAGE extra wall time (s)")
-    axes[1].set_ylabel("%")
+        for key, ls, lab in (
+            ("loss_pct", "-", "throughput loss"),
+            ("energy_pct", ":", "extra GPU energy"),
+        ):
+            axes[1].errorbar(
+                ns,
+                [x[key]["mean"] for x in pr],
+                yerr=[x[key]["sd"] for x in pr],
+                marker=mk,
+                ls=ls,
+                capsize=2,
+                lw=1.2,
+                color="black" if hw == "h100" else "#8c8c8c",
+                mfc="white" if key == "energy_pct" else None,
+                label=f"{hw.upper()} {lab}",
+            )
+    axes[0].set_ylabel("Extra wall time (s)")
+    axes[1].set_ylabel("MMIRAGE vs. raw (%)")
+    axes[1].set_xlabel("Prompts per run")
     for ax in axes:
-        ax.set_xlabel("prompts")
         ax.set_xticks([250, 500, 1000])
         ax.axhline(0, color="k", lw=0.5)
-    axes[0].legend(frameon=False, fontsize=7)
-    axes[1].legend(frameon=False, fontsize=6)
+        ax.set_ylim(bottom=0)
+    axes[0].legend(frameon=False, fontsize=8)
+    axes[1].legend(frameon=False, fontsize=7.5)
     fig.tight_layout()
     fig.savefig(out_dir / "fig_overhead.pdf")
     plt.close(fig)
