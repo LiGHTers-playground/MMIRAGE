@@ -143,6 +143,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--warmup-limit", type=int, default=None)
+    parser.add_argument(
+        "--rotate-order",
+        action="store_true",
+        help="Rotate the path order by one position per repetition.",
+    )
+    parser.add_argument(
+        "--data-designer-python",
+        default=os.environ.get("MMIRAGE_DATA_DESIGNER_PYTHON"),
+        help="Interpreter of a venv with data-designer and transformers installed.",
+    )
     parser.add_argument("--server-command-json", default=None)
     parser.add_argument("--server-extra-args-json", default=None)
     parser.add_argument("--startup-timeout-seconds", type=int, default=1200)
@@ -376,6 +386,32 @@ def run_raw(
             limit,
         )
     )
+    gpu = poller.stop()
+    return wall, {
+        **read_json(run_dir / "summary.json"),
+        "gpu_utilization_pct": gpu["mean"],
+    }
+
+
+def run_data_designer(
+    args: argparse.Namespace,
+    prompts_jsonl: Path,
+    base_url: str,
+    run_dir: Path,
+    limit: Optional[int] = None,
+) -> tuple[float, Dict[str, Any]]:
+    """NeMo Data Designer as a client of the same SGLang server (chat completions)."""
+    command = raw_command(
+        args, prompts_jsonl, base_url, run_dir / "outputs.jsonl", run_dir / "summary.json", limit
+    )
+    command[:2] = [
+        args.data_designer_python or sys.executable,
+        str(EXPERIMENT_DIR / "scripts" / "data_designer_client.py"),
+    ]
+    command += ["--artifact-dir", str(run_dir / "artifacts")]
+    poller = GpuPoller()
+    poller.start()
+    wall = timed_subprocess(command)
     gpu = poller.stop()
     return wall, {
         **read_json(run_dir / "summary.json"),
@@ -704,7 +740,7 @@ def main() -> None:
     gpu_info = nvidia_metadata()
     gpu_label = "/".join(gpu_info.get("gpu_names") or ["unknown"])
     selected_paths = [item.strip() for item in args.frameworks.split(",") if item.strip()]
-    valid_paths = {"raw_sglang", "mmirage_sglang", "datatrove", "nemo_curator"}
+    valid_paths = {"raw_sglang", "mmirage_sglang", "data_designer", "datatrove", "nemo_curator"}
     unknown = sorted(set(selected_paths) - valid_paths)
     if unknown:
         raise ValueError(f"Unknown --frameworks path(s): {unknown}; valid: {sorted(valid_paths)}")
@@ -748,7 +784,8 @@ def main() -> None:
 
     rows: List[Dict[str, Any]] = []
     for rep in range(1, args.repetitions + 1):
-        for path_name in selected_paths:
+        shift = (rep - 1) % len(selected_paths) if args.rotate_order else 0
+        for path_name in selected_paths[shift:] + selected_paths[:shift]:
             run_dir = output_dir / f"rep_{rep}" / path_name
             run_dir.mkdir(parents=True, exist_ok=True)
             if path_name in ("datatrove", "nemo_curator"):
@@ -782,8 +819,9 @@ def main() -> None:
                 if warmup_jsonl.exists():
                     warmup_dir = run_dir / "warmup"
                     warmup_dir.mkdir(parents=True, exist_ok=True)
-                    if path_name == "raw_sglang":
-                        warmup_wall, _ = run_raw(
+                    if path_name in ("raw_sglang", "data_designer"):
+                        runner = run_raw if path_name == "raw_sglang" else run_data_designer
+                        warmup_wall, _ = runner(
                             args, warmup_jsonl, base_url, warmup_dir, args.warmup_limit
                         )
                     else:
@@ -795,9 +833,10 @@ def main() -> None:
                 # Energy over this client's measured request window only (the
                 # server start-up and warm-up are outside it, for both paths).
                 meter = GpuEnergyMeter([args.gpu_index or 0], run_dir / "energy")
-                if path_name == "raw_sglang":
+                if path_name in ("raw_sglang", "data_designer"):
+                    runner = run_raw if path_name == "raw_sglang" else run_data_designer
                     with meter:
-                        measured_wall, metrics = run_raw(
+                        measured_wall, metrics = runner(
                             args, prompts_jsonl, base_url, run_dir, None
                         )
                     row = {
