@@ -55,10 +55,10 @@ ORCH="$REPO_ROOT/experiments/publication/orchestrate.py"; OVERHEAD_RUN="$REPO_RO
 if [[ "$DRY_RUN" -eq 1 ]]; then for st in scaling text vlm; do want $st && python "$ORCH" --stage $st --hardware a100 --repetitions 3 --overwrite --dry-run; done; want overhead && echo "overhead-plan: raw_sglang + mmirage_sglang, 3 reps, GPU0, concurrency64, max_tokens1024"; exit 0; fi
 python "$REPO_ROOT/experiments/publication/prefetch_models.py" --models Qwen/Qwen3-4B Qwen/Qwen3-VL-4B-Instruct --expected-json "$SCALING_WORKLOAD/model_revisions.json" --output-json "$SCALING_WORKLOAD/a100_model_prefetch.json"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-want scaling && rm -rf "$REPO_ROOT/experiments/scaling/results/a100"
-want text && rm -rf "$REPO_ROOT/experiments/text_shortening/results_a100"
-want vlm && rm -rf "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
-want overhead && rm -rf "$REPO_ROOT/experiments/sglang_overhead/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n250" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n500"
+want scaling && [[ "${PUBLICATION_RESUME:-0}" != 1 ]] && rm -rf "$REPO_ROOT/experiments/scaling/results/a100"
+want text && [[ "${PUBLICATION_RESUME:-0}" != 1 ]] && rm -rf "$REPO_ROOT/experiments/text_shortening/results_a100"
+want vlm && [[ "${PUBLICATION_RESUME:-0}" != 1 ]] && rm -rf "$REPO_ROOT/experiments/vlm_enrichment/results_a100"
+want overhead && [[ "${PUBLICATION_RESUME:-0}" != 1 ]] && rm -rf "$REPO_ROOT/experiments/sglang_overhead/results/a100" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n250" "$REPO_ROOT/experiments/sglang_overhead/results/a100_n500"
 if want scaling; then python "$ORCH" --stage scaling --hardware a100 --repetitions 3 --overwrite; fi
 if want text; then python "$ORCH" --stage text --hardware a100 --repetitions 3 --overwrite; fi
 if want vlm; then python "$ORCH" --stage vlm --hardware a100 --repetitions 3 --overwrite; fi
