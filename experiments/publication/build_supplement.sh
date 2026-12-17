@@ -30,7 +30,10 @@ mkdir -p "$D/experiments/recovery/publication_root"
   | xargs -0 cp --parents -t "$D/experiments/recovery/publication_root" )
 mkdir -p "$D/experiments/publication/results"
 cp -r "$ANALYSIS"/results.json "$ANALYSIS"/results_macros.tex "$ANALYSIS"/figures "$D/experiments/publication/results/"
-if find "$D" -name '*.jsonl' -o -name '*.arrow' -o -name '*.parquet' | grep -q .; then
+# The tracked s1K prompts (MIT) and test mock data may ship; MedTrinity rows and any
+# generated records may not.
+if find "$D" \( -path '*vlm*' -o -path '*/results*' -o -path '*publication_root*' \) \
+     \( -name '*.jsonl' -o -name '*.arrow' -o -name '*.parquet' -o -name '*.png' -o -name '*.jpg' \) | grep -q .; then
   echo "refusing: dataset or generated-record files in the archive" >&2; exit 1
 fi
 
