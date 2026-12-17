@@ -17,7 +17,7 @@ git -C "$REPO" archive HEAD docker docs experiments scripts src tests configs \
   .gitignore .pre-commit-config.yaml docker-compose.yml LICENSE \
   mmirage_logo_with_text.png mmirage_logo_with_text.svg pyproject.toml README.md | tar x -C "$D"
 # Site-specific files with no role in the experiments.
-rm -f "$D/docker/Dockerfile.cscs" "$D/experiments/smoke/AGENT_PROMPT.md"
+rm -f "$D/docker/Dockerfile.cscs" "$D/experiments/smoke/AGENT_PROMPT.md" "$D/experiments/publication/build_supplement.sh"
 sed -i '/requirements-cscs-lock.txt/d' "$D/pyproject.toml"
 
 # Result summaries: metrics, energy logs and workload metadata only.
@@ -51,7 +51,7 @@ find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0
   -e 's#meditron-fab-[a-z0-9-]+#gpu-node#g' \
   -e 's#Meditron team#Anonymous authors#g' \
   -e 's#(EPFLiGHT|LiGHTers-playground|lighters-playground|fabnemEPFL)#anonymous#g' \
-  -e 's#[Cc]lariden#cluster#g' -e 's#CSCS#HPC site#g'
+  -e 's#[Cc]lariden#cluster#g' -e 's#CSCS#HPC site#g' -e 's#/capstor#/store#g' -e 's#/iopsstor#/scratch#g'
 
 cat > "$D/REPRODUCE.md" <<'EOF'
 # Reproducing the paper's measurements
