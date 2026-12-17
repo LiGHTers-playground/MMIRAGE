@@ -29,7 +29,9 @@ mkdir -p "$D/experiments/recovery/publication_root"
 ( cd "$MIRROR/mmirage-pub-recovery" && find . -type f \( -name '*.csv' -o -name '*.json' -o -name '*.yaml' \) -print0 \
   | xargs -0 cp --parents -t "$D/experiments/recovery/publication_root" )
 mkdir -p "$D/experiments/publication/results"
-cp -r "$ANALYSIS"/results.json "$ANALYSIS"/results_macros.tex "$ANALYSIS"/figures "$D/experiments/publication/results/"
+mkdir -p "$D/experiments/publication/results/figures"
+cp "$ANALYSIS"/results.json "$ANALYSIS"/results_macros.tex "$D/experiments/publication/results/"
+cp "$ANALYSIS"/figures/*.pdf "$D/experiments/publication/results/figures/"
 # The tracked s1K prompts (MIT) and test mock data may ship; MedTrinity rows and any
 # generated records may not.
 if find "$D" \( -path '*vlm*' -o -path '*/results*' -o -path '*publication_root*' \) \
