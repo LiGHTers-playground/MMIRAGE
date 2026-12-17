@@ -204,6 +204,35 @@ def overhead(hw: str) -> Dict[str, Any]:
     return res
 
 
+def client_comparison() -> Dict[str, Any]:
+    """Raw SGLang, MMIRAGE and Data Designer as clients of one A100 server (1,000 prompts).
+
+    The client order rotates by one position per repetition; differences are paired
+    with the raw client of the same repetition.
+    """
+    rows = read_csv(EXP / "sglang_overhead" / "results" / "a100_data_designer" / "raw_results.csv")
+    if not rows:
+        return {}
+    by_rep: Dict[str, Dict[str, Dict[str, str]]] = {}
+    for r in rows:
+        by_rep.setdefault(r["repetition"], {})[r["path"]] = r
+    res: Dict[str, Any] = {"n_reps": len(by_rep)}
+    for path in ("raw_sglang", "mmirage_sglang", "data_designer"):
+        walls = [num(v[path]["measured_wall_seconds"]) for v in by_rep.values()]
+        energies = [num(v[path]["gpu_energy_wh"]) for v in by_rep.values()]
+        raw_w = [num(v["raw_sglang"]["measured_wall_seconds"]) for v in by_rep.values()]
+        raw_e = [num(v["raw_sglang"]["gpu_energy_wh"]) for v in by_rep.values()]
+        res[path] = {
+            "wall_s": mean_sd(walls),
+            "rows_s": mean_sd([1000 / w for w in walls]),
+            "energy_wh": mean_sd(energies),
+            "delta_wall_s": mean_sd([w - r for w, r in zip(walls, raw_w)]),
+            "energy_pct": mean_sd([100 * (e / r - 1) for e, r in zip(energies, raw_e)]),
+            "slower_reps": sum(w > r for w, r in zip(walls, raw_w)),
+        }
+    return res
+
+
 def recovery(root: Optional[Path]) -> Dict[str, Any]:
     if root is None:
         return {}
@@ -258,6 +287,18 @@ def macros(data: Dict[str, Any]) -> List[str]:
     def put(name: str, value: str) -> None:
         out.append(f"\\newcommand{{\\{name}}}{{{value}}}")
 
+    cc = data.get("clients") or {}
+    for path, code in (("raw_sglang", "Raw"), ("mmirage_sglang", "MM"), ("data_designer", "DD")):
+        if path not in cc:
+            continue
+        m = cc[path]
+        put(f"Clients{code}Wall", fmt(m["wall_s"], 1))
+        put(f"Clients{code}Rows", fmt(m["rows_s"]))
+        put(f"Clients{code}Energy", fmt(m["energy_wh"]))
+        if path != "raw_sglang":
+            put(f"Clients{code}DeltaSec", fmt(m["delta_wall_s"], 1))
+            put(f"Clients{code}EnergyPct", fmt(m["energy_pct"], 1))
+            put(f"Clients{code}SlowerReps", str(m["slower_reps"]))
     for hw, p in HW_PREFIX.items():
         sc = data["scaling"].get(hw, {})
         for fw, by_gpu in sc.items():
@@ -501,9 +542,12 @@ def figures(data: Dict[str, Any], out_dir: Path) -> None:
         ax.axhline(0, color="k", lw=0.5)
         ax.set_ylim(bottom=0)
     axes[0].legend(frameon=False, fontsize=8)
-    axes[1].legend(frameon=False, fontsize=7.5)
+    # Below the axes, so it cannot cover curves or error bars.
+    axes[1].legend(
+        frameon=False, fontsize=7.5, ncol=2, loc="upper center", bbox_to_anchor=(0.45, -0.3)
+    )
     fig.tight_layout()
-    fig.savefig(out_dir / "fig_overhead.pdf")
+    fig.savefig(out_dir / "fig_overhead.pdf", bbox_inches="tight")
     plt.close(fig)
 
 
@@ -522,6 +566,7 @@ def main() -> int:
         },
         "overhead": {hw: overhead(hw) for hw in HW_PREFIX},
         "recovery": recovery(args.recovery_root),
+        "clients": client_comparison(),
     }
     args.json.write_text(json.dumps(data, indent=2, default=str) + "\n")
     if args.macros:
