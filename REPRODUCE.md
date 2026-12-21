@@ -124,8 +124,10 @@ the other; nothing overlaps on the GPUs. The Hugging Face cache and the recovery
 
 ### 5. Run the A100 suite
 
-The A100 run reuses the H100 workloads and refuses to start if their hashes or the model
-revisions differ from the H100 manifest. It also compares the git commit, but a copy of the
+The A100 run reuses the H100 workloads and refuses to start if their hashes differ from the H100
+manifest. Before any timed run, it also stops if the current Hub revision of either model differs
+from the one the H100 run recorded (this check runs in the real run, not in the dry run). It also
+compares the git commit, but a copy of the
 archive has no git history, so both nodes report `no-git` and that check passes whatever the
 code; making sure both nodes run the same code is up to you. On the A100 node:
 
@@ -163,7 +165,10 @@ bash experiments/publication/run_a100.sh --stages text,vlm
 If a run stops halfway, rerun it with `PUBLICATION_RESUME=1` set: the driver then keeps the result
 directories, skips the stage units recorded as completed in
 `experiments/publication/status.json`, restarts the unit that failed, and runs the endpoint
-stage again in full. Both drivers support it.
+stage again in full. Both drivers support it. A resumed H100 run prepares the workloads and
+downloads the models again from the Hub; if a revision moved since the interrupted run, the
+manifest changes (see [Dataset and model revisions](#dataset-and-model-revisions)) and you
+should start over without `PUBLICATION_RESUME`.
 
 ### 6. Run the Data Designer client comparison (Setup 1, A100)
 
@@ -176,14 +181,17 @@ uv pip install -p .venv-data_designer/bin/python data-designer==1.2.0 transforme
 
 B=experiments/sglang_overhead
 REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/publication_manifest.json"))["models"]["Qwen/Qwen3-4B"])')
+MODEL=$(python -c "from huggingface_hub import snapshot_download as d; print(d('Qwen/Qwen3-4B', revision='$REV'))")
 python $B/scripts/run.py --workload-dir $B/workload \
   --output-dir $B/results/a100_data_designer \
   --frameworks raw_sglang,mmirage_sglang,data_designer --rotate-order \
   --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 \
-  --model-revision "$REV" --data-designer-python .venv-data_designer/bin/python
+  --model-path "$MODEL" --model-revision "$REV" --data-designer-python .venv-data_designer/bin/python
 ```
 
-`--rotate-order` shifts the order of the three clients by one position per repetition.
+`MODEL` is the local copy of the paper's model revision; `--model-path` makes the server, the
+clients and the tokenizer all load it. `--rotate-order` shifts the order of the three clients by
+one position per repetition.
 
 Data Designer sends each question as a chat message and lets the server apply the chat template.
 To check that this gives the same prompts as the workload, run on any machine (no GPU needed):
@@ -215,7 +223,24 @@ rsync -a $A/vlm_enrichment/results_a100/ experiments/vlm_enrichment/results_a100
 rsync -a --include='a100*/***' --exclude='*' $A/sglang_overhead/results/ experiments/sglang_overhead/results/
 ```
 
-Then recompute the numbers and figures from your measurements:
+Then run the output checks. They read the generated records and write their results to
+`experiments/publication/checks/*.json`, replacing the paper's (the untouched `mmirage/` keeps
+those):
+
+```bash
+OUT=experiments/publication/checks/out_audit.json \
+  python experiments/publication/checks/out_audit.py   # completeness, empty rows, cap hits
+python experiments/publication/checks/agreement.py     # identical rows between paths
+HF_HOME="$MMIRAGE_RECOVERY_ROOT/hf" HF_HUB_OFFLINE=1 \
+  bash experiments/publication/checks/vlm_diag.sh      # needs two free GPUs; RES=results checks H100 instead of A100
+```
+
+`vlm_diag.sh` loads `Qwen/Qwen3-VL-4B-Instruct` offline from the Hugging Face cache that the H100
+run filled with the recorded revision.
+`analyze.py` reads `checks/vlm_diag.json` for four of the paper's numbers; if you skip
+`vlm_diag.sh`, those four stay the paper's.
+
+Finally, recompute the numbers and figures from your measurements:
 
 ```bash
 mkdir -p rerun
@@ -226,16 +251,6 @@ diff ../mmirage/experiments/publication/results/results_macros.tex rerun/results
 
 The diff shows how your numbers differ from the paper's.
 
-The output checks in `experiments/publication/checks/` read the generated records, so run them
-after this step, on the H100 node, from `mmirage-rerun/`. Each overwrites the `.json` file next
-to it, which holds the paper's result (the untouched `mmirage/` keeps a copy):
-
-```bash
-python experiments/publication/checks/out_audit.py    # completeness, empty rows, cap hits
-python experiments/publication/checks/agreement.py    # identical rows between paths
-bash experiments/publication/checks/vlm_diag.sh       # needs two free GPUs; reads results_a100 (RES=results for H100)
-```
-
 ### Run only the endpoint benchmark
 
 Setup 1 alone needs one GPU and only the main environment. Run it in your working copy
@@ -244,16 +259,15 @@ Setup 1 alone needs one GPU and only the main environment. Run it in your workin
 ```bash
 B=experiments/sglang_overhead
 REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/publication_manifest.json"))["models"]["Qwen/Qwen3-4B"])')
+MODEL=$(python -c "from huggingface_hub import snapshot_download as d; print(d('Qwen/Qwen3-4B', revision='$REV'))")
 python $B/scripts/run.py --workload-dir $B/workload --output-dir $B/results/h100 \
   --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 \
-  --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$REV"
+  --concurrency 64 --max-tokens 1024 --temperature 0.0 \
+  --model-path "$MODEL" --model-revision "$REV"
 ```
 
-`--model-revision` pins the tokenizer, but the server loads whatever revision of
-`Qwen/Qwen3-4B` is current on the Hub (the drivers avoid this by downloading the model first and
-going offline). Check that it is still the paper's:
-`python -c 'from huggingface_hub import HfApi; print(HfApi().model_info("Qwen/Qwen3-4B").sha)'`
-should print `$REV`.
+As in step 6, `MODEL` pins the server, the clients and the tokenizer to the paper's model
+revision.
 
 The 1,000-prompt workload is committed in `$B/workload/`, so no preparation is needed. To
 regenerate it, run

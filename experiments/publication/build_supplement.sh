@@ -71,36 +71,49 @@ find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0
 # and GPU UUIDs identify the machines. Model and dataset revisions are kept: they are not
 # commits of this repository.
 git -C "$REPO" rev-list --all > "$STAGE/commits.txt"
-python3 - "$D" "$STAGE/commits.txt" <<'PY'
-import re, sys
+cat > "$STAGE/ids.py" <<'PY'
+import re
+HEX = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{7,40}(?![0-9A-Fa-f])")
+UUID = re.compile(r"GPU-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+BINARY = {".png", ".pdf", ".svg", ".ico"}
+def load(path):
+    by7 = {}
+    for c in open(path).read().split():
+        by7.setdefault(c[:7], []).append(c)
+    return lambda h: any(c.startswith(h.lower()) for c in by7.get(h[:7].lower(), []))
+PY
+# An all-digit token is far more likely a number than an abbreviated commit, so it is never
+# replaced; the check below lists any that match a commit for a human to look at.
+python3 - "$D" "$STAGE/commits.txt" "$STAGE" <<'PY'
+import sys
 from pathlib import Path
-root, commits = Path(sys.argv[1]), open(sys.argv[2]).read().split()
-by_prefix = {c[:7] for c in commits}
-def is_commit(h):
-    return h[:7] in by_prefix and any(c.startswith(h) for c in commits if c[:7] == h[:7])
-hexes = re.compile(r"\b[0-9a-f]{7,40}\b")
-uuids = re.compile(r"GPU-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+sys.path.insert(0, sys.argv[3]); from ids import HEX, UUID, BINARY, load
+root, is_commit = Path(sys.argv[1]), load(sys.argv[2])
 for p in root.rglob("*"):
-    if not p.is_file() or p.suffix in {".png", ".pdf", ".svg", ".ico"}:
+    if not p.is_file() or p.suffix in BINARY:
         continue
     try:
         s = p.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         continue
-    t = uuids.sub("GPU-<uuid>", hexes.sub(lambda m: "<commit>" if is_commit(m.group()) else m.group(), s))
+    t = HEX.sub(lambda m: "<commit>" if is_commit(m.group()) and not m.group().isdigit() else m.group(), s)
+    t = UUID.sub("GPU-<uuid>", t)
     if t != s:
         p.write_text(t, encoding="utf-8")
 PY
-LEFT="$(python3 - "$D" "$STAGE/commits.txt" <<'PY'
-import re, sys
+LEFT="$(python3 - "$D" "$STAGE/commits.txt" "$STAGE" <<'PY'
+import sys
 from pathlib import Path
-root, commits = Path(sys.argv[1]), set(open(sys.argv[2]).read().split())
-short = {c[:7] for c in commits}
+sys.path.insert(0, sys.argv[3]); from ids import HEX, UUID, load
+root, is_commit = Path(sys.argv[1]), load(sys.argv[2])
 for p in root.rglob("*"):
-    if p.is_file() and p.suffix not in {".png", ".pdf", ".svg", ".ico"}:
-        s = p.read_bytes().decode("utf-8", "ignore")
-        if re.search(r"GPU-[0-9a-f]{8}-", s) or any(h[:7] in short for h in re.findall(r"\b[0-9a-f]{7,40}\b", s)):
-            print(p)
+    rel = str(p.relative_to(root))
+    text = rel + "\n" + (p.read_bytes().decode("latin-1") if p.is_file() else "")
+    hits = {h for h in HEX.findall(text) if is_commit(h)}
+    if UUID.search(text) or any(not h.isdigit() for h in hits):
+        print(rel)
+    for h in sorted(h for h in hits if h.isdigit()):
+        print(f"note: {rel} contains {h}, a number that is also a commit prefix; left as is", file=sys.stderr)
 PY
 )"
 if [[ -n "$LEFT" ]]; then echo "commit hashes or GPU UUIDs remain in:" >&2; echo "$LEFT" >&2; exit 1; fi
