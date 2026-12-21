@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-08-12T16:04:15.054576+00:00",
+  "created_at": "2026-12-21T16:26:04.306382+00:00",
   "dataset": "simplescaling/s1K-1.1",
   "dataset_revision_requested": null,
   "dataset_revision_resolved": "96c411f1fe4c49d20f0e2a1565f61e1a28b0b84d",
-  "measured_prompts_jsonl": "experiments/raw_sglang_overhead/workload/prompts.jsonl",
+  "measured_prompts_jsonl": "experiments/sglang_overhead/workload/prompts.jsonl",
   "model_path": "Qwen/Qwen3-4B",
   "model_revision_requested": null,
   "model_revision_resolved": "1cfa9a7208912126459214e8b04321603b3df60c",
@@ -12,7 +12,7 @@
   "prompt_text_template": "<|im_start|>user\n{question}\n<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n",
   "split": "train",
   "start_index": 0,
-  "warmup_prompts_jsonl": "experiments/raw_sglang_overhead/workload/warmup_prompts.jsonl",
+  "warmup_prompts_jsonl": "experiments/sglang_overhead/workload/warmup_prompts.jsonl",
   "warmup_rows": 16,
   "warmup_rows_reused_from_measured": true
 }

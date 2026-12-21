@@ -45,7 +45,7 @@ DEFAULT_TOP_P = 0.9
 # Single definition of the vlm_enrichment transformation. It must stay
 # byte-identical (modulo the placeholder name) to the ``prompt`` of the
 # ``formatted_description`` output in the MMIRAGE vlm recipe
-# (experiments/task_comparison/vlm_enrichment/configs/mmirage_vlm.yaml);
+# (experiments/vlm_enrichment/configs/mmirage_vlm.yaml);
 # run_setup.py verifies this before launching any vlm run.
 VLM_REFORMAT_TEMPLATE = (
     "Reformat the image description with markdown without adding anything else.\n"

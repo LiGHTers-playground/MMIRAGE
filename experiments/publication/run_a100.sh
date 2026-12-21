@@ -34,7 +34,7 @@ def sha(p):
  with Path(p).open('rb') as f:
   for c in iter(lambda:f.read(1024*1024),b''): h.update(c)
  return h.hexdigest()
-s=Path('experiments/scaling/workload'); o=Path('experiments/sglang_overhead/workload'); t=Path('experiments/text_shortening/workload'); v=Path('experiments/vlm_enrichment/workload'); m=json.loads((s/'publication_manifest.json').read_text()); commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+s=Path('experiments/scaling/workload'); o=Path('experiments/sglang_overhead/workload'); t=Path('experiments/text_shortening/workload'); v=Path('experiments/vlm_enrichment/workload'); m=json.loads((s/'publication_manifest.json').read_text()); commit=(subprocess.run(['git','rev-parse','HEAD'],capture_output=True,text=True).stdout.strip() or 'no-git')
 if commit!=m['git_commit']: raise SystemExit(f"FATAL: code commit differs from H100: A100={commit}, H100={m['git_commit']}")
 for label,actual,expected in [('scaling',sha(s/'workload.jsonl'),m['scaling_workload_sha256']),('overhead prompts',sha(o/'prompts.jsonl'),m['overhead_prompts_sha256']),('overhead warmup',sha(o/'warmup_prompts.jsonl'),m['overhead_warmup_sha256']),('text',sha(t/'workload.jsonl'),m['text_workload_sha256']),('vlm rows',sha(v/'rows.jsonl'),m['vlm_rows_sha256'])]:
  if actual!=expected: raise SystemExit(f'FATAL: {label} SHA mismatch: {actual} != {expected}')

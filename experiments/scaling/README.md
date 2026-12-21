@@ -1,9 +1,3 @@
-# Scaling
+# Setup 2: scaling
 
-This experiment measures complete-path throughput for deterministic UltraChat rewriting with MMIRAGE, Direct SGLang, DataTrove and NeMo Curator.
-
-The H100 suite evaluates 1, 2 and 4 GPUs with fixed physical subsets (0; 0–1; 0–3). The A100 suite evaluates only the four-GPU transfer point using the exact workload and model revision prepared on H100. Every cell has three repetitions.
-
-Shared settings: `Qwen/Qwen3-4B`, temperature 0, maximum 256 new tokens, MMIRAGE batch size 64, native concurrency 64. Workload generation is in `scripts/prepare_workload.py`; the MMIRAGE single-node runner and native competitor runners live under `scripts/`. The canonical publication orchestration is `../publication/orchestrate.py` and should be launched through the publication shell drivers rather than by manually mixing cells.
-
-Results are written below `results/h100/` and `results/a100/`. Rows/s and end-to-end wall time are the primary complete-runner metrics. Direct SGLang here is not the abstraction-overhead microbenchmark; see `../sglang_overhead/` for the endpoint-matched comparison.
+`scripts/prepare_workload.py` samples the UltraChat rows; `scripts/run.py` runs MMIRAGE shards with `configs/execution.yaml` and `configs/semantic_recipe.yaml`; `scripts/run_{raw_sglang,datatrove,nemo_curator}_scaling.py` run the other paths (Ray Data LLM is used only in Setup 3). `scripts/plot.py` is not used for the paper figures (`../publication/analyze.py` draws them). See `../publication/PROTOCOL.md`.

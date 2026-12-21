@@ -1,46 +1,112 @@
-# Publication protocol
+# Experiment protocol
 
-This document defines the comparison contract used by the publication drivers. It is descriptive; the executable settings remain in the experiment configs and orchestration scripts.
+What each experiment measures and how. The executable settings are in the configs and in
+`orchestrate.py`; `orchestrate.py --stage <stage> --hardware <h100|a100> --dry-run --json`
+prints every command of a stage.
 
-## Shared rules
+## Common rules
 
-- Three measured repetitions per reported cell.
-- Timed cells are serialized on a node to avoid GPU contention between frameworks.
-- Workload preparation and model download occur before timed regions.
-- H100 and A100 scaling use the same deterministic UltraChat rows and the same exact `Qwen/Qwen3-4B` revision.
-- Frameworks receive the same semantic instruction, generation budget, and output contract within each comparison. Framework-native prompt/chat serialization may differ.
-- Cross-framework input-token counters are not treated as directly comparable metrics.
+- Every reported cell is the mean and sample standard deviation of three timed repetitions.
+  Setups 2 and 4 run each configuration once untimed first; Setup 1 warms up each fresh server
+  with 16 prompts; Setup 3 has no warm-up.
+- Timed runs execute one at a time on the node.
+- Workloads are prepared and models downloaded before any timed run; the drivers then set
+  `HF_HUB_OFFLINE=1`. The A100 suite reuses the H100 workloads and checks their hashes.
+- Within a setup, all paths share the workload rows, the prompt template, the model and its
+  revision, temperature and token cap, the GPU allocation, and at most 64 requests per GPU at a
+  time. Text tasks use `Qwen/Qwen3-4B` (revision `1cfa9a720891`) with thinking disabled in every
+  path (`enable_thinking: false` passed to the chat template).
+- No statistical significance tests are run.
 
-## Scaling
+## Request handling per path
 
-Frameworks: MMIRAGE, Direct SGLang, DataTrove, NeMo Curator.
+| Path | Engine | How requests are sent |
+|---|---|---|
+| MMIRAGE | SGLang 0.5.10, in-process | batches of 64 rows; each batch finishes before the next starts |
+| Direct SGLang (Setups 2, 3) | SGLang 0.5.10, in-process | `engine.generate` on batches of 64 rows, same as above |
+| Direct SGLang (Setup 4 VLM) | SGLang server | client keeps up to 64 requests open |
+| DataTrove | vLLM 0.23.0 server | up to 64 requests open at any time |
+| NeMo Curator (text) | vLLM 0.23.0 server | thread pool, up to 64 requests open |
+| NeMo Curator (VLM) | vLLM 0.23.0 server | one row at a time |
+| Ray Data LLM (Setup 3 only) | vLLM 0.23.0 | batch size 64 |
 
-H100 points: 1, 2 and 4 GPUs. The physical subsets are fixed to GPU 0; GPUs 0–1; and GPUs 0–3 respectively for every framework. The A100 transfer experiment uses four GPUs only.
+MMIRAGE uses `mem_fraction_static: 0.88`, Direct SGLang 0.85. Output tokens are SGLang's
+`completion_tokens` for SGLang paths and the model tokenizer's count for vLLM paths; the output
+audit recounts all paths with the tokenizer.
 
-Model: `Qwen/Qwen3-4B`. Temperature: 0. Maximum new tokens: 256. MMIRAGE batch size: 64. Native concurrency: 64. Task: rewrite the UltraChat user request into a helpful four-to-six-sentence assistant response while preserving intent.
+## Measurements
 
-The Direct SGLang condition is a complete runner/path comparison. It is not the measurement used to quantify MMIRAGE wrapper overhead.
+- **Window.** For complete runners: from the launch of the workers to the exit of the last
+  one, model loading included, final merge excluded. For Setup 1: each client's request window,
+  server start-up and warm-up excluded.
+- **GPU energy.** The change in NVML's cumulative energy counter over the window, summed over
+  every allocated GPU, including idle ones (`experiments/_shared/gpu_energy.py`). A power trace
+  sampled every 0.5 s is integrated as a check: in the paper's runs the two agree within 2.7%
+  per run and within 3.9% per GPU. Both come from NVML; there is no external meter, and CPUs,
+  memory, storage, network and cooling are not measured.
+- **Derived values.** Allocated GPU time = GPUs × wall time; per-1,000-row values divide by the
+  processed rows of the run (all runs processed every row). Mean power = energy / wall time.
+  Speedup and efficiency are relative to the same framework's one-GPU mean.
 
-## Recovery
+## Setup 1: endpoint overhead (`sglang_overhead/`)
 
-Hardware: four H100 GPUs. Workload: 4,000 records partitioned into 16 deterministic logical shards, with at most four active shards. Model: `Qwen/Qwen3-4B`. Temperature: 0. Maximum new tokens: 256. MMIRAGE batch size: 64. Native concurrency: 64.
+s1K-1.1 (revision `96c411f1fe4c`) questions, rendered once with the Qwen3 chat template with
+thinking disabled; 250, 500 and 1,000 measured prompts. The 16 warm-up prompts are the next 16
+questions at 250 and 500 prompts; s1K-1.1 has only 1,000 questions, so at 1,000 the warm-up
+reuses the first 16 measured prompts. One GPU, temperature 0, at most 1,024 output tokens, 64
+concurrent requests. Each client and repetition gets a fresh server with the same settings.
+The raw client and MMIRAGE always run in that order; the A100 client run at 1,000 prompts adds
+NeMo Data Designer 1.2.0 and rotates the order of the three clients by one position per
+repetition.
 
-MMIRAGE conditions: baseline, one failed shard, four failed shards. Native frameworks: Direct SGLang, DataTrove, NeMo Curator and Ray Data LLM, each with one-failure and four-failure conditions. Failure injection occurs 30 seconds after the designated worker reaches the running phase. Native execution uses the publication cleanup wrapper to terminate orphaned vLLM engine cores before later waves.
+Throughput loss is `1 - R` and wall-time overhead `1/R - 1`, with `R` the ratio of MMIRAGE's to
+the raw client's throughput.
 
-Cross-framework interpretation should prioritize completed-shard reuse, recomputed work, and final output validity. Absolute recovery wall time is not a framework-native recovery comparison because a common external relaunch controller is used and the fixed failure time does not correspond to identical useful-work progress across frameworks.
+## Setup 2: scaling (`scaling/`)
 
-## Text shortening
+5,430 UltraChat-200k rows (revision `8049631c405a`, sampled with seed 20260813), rewritten into
+a 4–6-sentence assistant response; temperature 0, at most 256 tokens. 1, 2 and 4 GPUs on GPU 0,
+GPUs 0–1 and GPUs 0–3, on H100 and on A100. Direct SGLang is a complete runner around the same
+engine as MMIRAGE, so this setup compares execution paths, not engines.
 
-Frameworks: MMIRAGE, DataTrove, NeMo Curator. Hardware: four H100 GPUs. Dataset: CNN/DailyMail. Model: `Qwen/Qwen3-4B`. Temperature: 0. Maximum new tokens: 128. MMIRAGE batch size and native concurrency: 64. Task: faithful two-to-three-sentence summarization.
+## Setup 3: recovery (`recovery/`)
 
-Primary comparison metrics are rows/s and end-to-end wall time.
+The first 4,000 rows of the Setup 2 sampling, in 16 shards of 250 rows, run in waves of four
+shards, one per GPU, on four H100. `run_local.py` sends SIGTERM to the target shards 30 s after
+their wave starts: shard 3 (one failure), or shards 1, 5, 9 and 13, all on GPU 1 (four failures).
+A run is rejected if a target shard finishes before the kill. A shard writes its output only when
+it completes, so a killed shard leaves nothing and its retry recomputes all of its rows. The
+retry relaunches the shards that MMIRAGE's shard state marks incomplete, in one wave;
+`mmirage merge-dir` then merges the outputs. Validation checks that every row id appears once,
+in source order, and that completed shards' outputs are unchanged. Energy is metered per phase
+(`initial`, `retry_1`) over all four GPUs. Conditions: no failure, one, four; three repetitions
+each. Direct SGLang, DataTrove, NeMo Curator and Ray Data LLM ran the one- and four-failure
+conditions under the same controller, which defines the shards for them; the paper does not
+compare their recovery. A full restart was not measured.
 
-## VLM enrichment
+## Setup 4: other tasks (`text_shortening/`, `vlm_enrichment/`)
 
-Frameworks: MMIRAGE, SGLang, DataTrove, NeMo Curator. Hardware: four H100 GPUs. Dataset: MedTrinity demo subset. Model: `Qwen/Qwen3-VL-4B-Instruct`. Greedy decoding (temperature 0, top-p 1), maximum new tokens: 1024, MMIRAGE batch size/native concurrency: 64.
+- **Text shortening.** 9,471 CNN/DailyMail 3.0.0 articles, two-to-three-sentence summaries,
+  at most 128 tokens. MMIRAGE, DataTrove, NeMo Curator.
+- **VLM.** 200 rows of MedTrinity-25M `25M_demo` (train split, revision `89e5c684`), the first
+  unique sample ids after a shuffle with seed 20260813, with their images.
+  `Qwen/Qwen3-VL-4B-Instruct`, temperature 0, top-p 1, at most 1,024 tokens; the prompt asks to
+  reformat the caption in markdown, and the image is sent with it. MMIRAGE, Direct SGLang,
+  DataTrove, NeMo Curator. `checks/vlm_diag.json` confirms that every path receives the image
+  (prompt tokens with the image exceed those without by 258 on both engines).
 
-The current NeMo VLM integration issues model requests row-sequentially internally, so it is an integration/task-completion result rather than a tuned NeMo throughput ceiling. MMIRAGE and native VLM paths also use different multimodal serialization stacks; token-rate results should therefore not be interpreted as an exact serving-engine comparison.
+Both tasks run on four H100 and four A100 GPUs.
 
-## Endpoint-matched SGLang overhead
+## Output audit (`checks/`)
 
-This is the controlled abstraction-overhead experiment. Raw SGLang and MMIRAGE send the same prepared serialized prompts to the same SGLang completion endpoint. It uses one GPU, three repetitions, concurrency 64, temperature 0 and a 1,024-token output budget. The experiment runs on both H100 and A100 using the exact H100-prepared workload and locked model revision.
+`out_audit.py` reads the stored outputs of the first timed repetition of every four-GPU run and
+counts missing and empty rows, rows starting with reasoning text (`<think>`, "Okay, the user",
+"Okay, let me", "Let me ", "First, I need"), and rows whose answer reaches the token cap
+(tokenizer count), and draws three rows per workload with seed 20261216 for reading.
+`agreement.py` counts rows identical between paths. Neither judges output quality. The other
+repetitions are checked only for complete row counts.
+
+## Workload sizes
+
+Sizes were fixed before the timed runs, from one calibration run on H100, so that each setup
+fits a fixed time budget; they are the defaults in each experiment's `configs/workload_size.yaml`.

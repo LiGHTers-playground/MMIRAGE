@@ -504,7 +504,7 @@ def run_native(
     worker = (
         PROJECT_ROOT
         / "experiments"
-        / "single_node_h100_scaling"
+        / "scaling"
         / "scripts"
         / "native_shard_worker.py"
     )

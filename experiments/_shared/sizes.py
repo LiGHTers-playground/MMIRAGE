@@ -1,10 +1,10 @@
-"""Workload sizes committed by experiments/smoke/calibrate.py.
+"""Workload sizes read from each experiment's configs/workload_size.yaml.
 
 Each experiment can carry a ``configs/workload_size.yaml`` file whose keys name
-a ``prepare_workload`` flag (for example ``num_rows`` or ``num_records``). The
-calibrator writes this file after smoke-testing one GPU pod; ``prepare_workload``
-scripts read it as the default for that flag so humans can reproduce a run with
-no arguments. When the file is missing, scripts fall back to a built-in size.
+a ``prepare_workload`` flag (for example ``num_rows``). The sizes were set once,
+before the timed runs, from a calibration run on H100; ``prepare_workload``
+scripts read them as the default for that flag so a run reproduces with no
+arguments. When the file is missing, scripts fall back to a built-in size.
 """
 
 from __future__ import annotations

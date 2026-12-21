@@ -13,11 +13,11 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 D="$STAGE/mmirage"; mkdir -p "$D"
 
-git -C "$REPO" archive HEAD docker docs experiments scripts src tests configs \
+git -C "$REPO" archive HEAD docker docs experiments scripts src tests configs REPRODUCE.md \
   .gitignore .pre-commit-config.yaml docker-compose.yml LICENSE \
   mmirage_logo_with_text.png mmirage_logo_with_text.svg pyproject.toml README.md | tar x -C "$D"
 # Site-specific files with no role in the experiments.
-rm -f "$D/docker/Dockerfile.cscs" "$D/experiments/smoke/AGENT_PROMPT.md" "$D/experiments/publication/build_supplement.sh"
+rm -f "$D/docker/Dockerfile.cscs" "$D/experiments/publication/build_supplement.sh"
 sed -i '/requirements-cscs-lock.txt/d' "$D/pyproject.toml"
 
 # Result summaries: metrics, energy logs and workload metadata only.
@@ -39,6 +39,18 @@ if find "$D" \( -path '*vlm*' -o -path '*/results*' -o -path '*publication_root*
   echo "refusing: dataset or generated-record files in the archive" >&2; exit 1
 fi
 
+# The output audit keeps short excerpts of the spot-checked rows; MedTrinity-derived ones may
+# not be redistributed, so keep only their ids.
+python3 - "$D/experiments/publication/checks/out_audit.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+for wl, rows in d["spot_checks_seed_20261216"].items():
+    if "MedTrinity" in wl:
+        for rid in rows:
+            rows[rid] = {path: "<withheld: MedTrinity-derived output>" for path in rows[rid]}
+json.dump(d, open(p, "w"), indent=2, ensure_ascii=False)
+PY
+
 # Anonymize text files.
 find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0 | xargs -0 sed -i -E \
   -e 's#/lightscratch/users/[a-z0-9]+/utilities/test_ground/mmirage-pub-recovery#<recovery-root>#g' \
@@ -53,33 +65,6 @@ find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0
   -e 's#(EPFLiGHT|LiGHTers-playground|lighters-playground|fabnemEPFL)#anonymous#g' \
   -e 's#[Cc]lariden#cluster#g' -e 's#CSCS#HPC site#g' -e 's#/capstor#/store#g' -e 's#/iopsstor#/scratch#g'
 
-cat > "$D/REPRODUCE.md" <<'EOF'
-# Reproducing the paper's measurements
-
-This archive is the MMIRAGE revision that was measured (library code unchanged since the
-measured commit), the benchmark harness in `experiments/`, and the result summaries the
-paper's numbers and figures are generated from.
-
-- `experiments/publication/README.md`, `PROTOCOL.md`, `ENVIRONMENTS.md`: protocol, pinned
-  environments (one uv venv per framework) and model/dataset revisions.
-- `experiments/publication/run_h100.sh`: scaling (1/2/4 GPUs), text shortening, VLM
-  enrichment, endpoint overhead (250/500/1,000 prompts) and shard recovery on four H100.
-- `experiments/publication/run_a100.sh`: the same matrix except recovery on four A100,
-  reusing the H100-prepared workloads.
-- `experiments/sglang_overhead/scripts/run.py --frameworks raw_sglang,mmirage_sglang,data_designer
-  --rotate-order --data-designer-python <venv with data-designer==1.2.0 and transformers>`:
-  the three-client endpoint comparison.
-- `experiments/publication/analyze.py`: rebuilds `results.json`, the LaTeX macros and the
-  figures from the result summaries
-  (`--recovery-root experiments/recovery/publication_root`).
-- `experiments/publication/checks/`: output audit, cross-path agreement and VLM input checks.
-
-Data: all datasets and models are downloaded from the Hugging Face Hub at the pinned
-revisions by the workload-preparation scripts. MedTrinity-25M is gated: accept its terms on
-the Hub and set `HF_TOKEN`. The archive redistributes no dataset rows, images, captions or
-generated records; result folders contain metrics, energy logs and metadata only. Paths in
-the metadata are replaced by placeholders such as `<repo>`.
-EOF
 
 LEFT="$(grep -rIilE 'lightscratch|fabnem|epfl|meditron|lighters|cscs|clariden|capstor|swissai|/users/nemo' "$D" || true)"
 if [[ -n "$LEFT" ]]; then echo "identifying strings remain in:" >&2; echo "$LEFT" >&2; exit 1; fi
