@@ -48,7 +48,7 @@ for wl, rows in d["spot_checks_seed_20261216"].items():
     if "MedTrinity" in wl:
         for rid in rows:
             rows[rid] = {path: "<withheld: MedTrinity-derived output>" for path in rows[rid]}
-json.dump(d, open(p, "w"), indent=2, ensure_ascii=False)
+json.dump(d, open(p, "w"), indent=1, ensure_ascii=False)
 PY
 
 # Anonymize text files.
