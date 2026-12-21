@@ -64,6 +64,7 @@ find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0
   -e 's#meditron-fab-[a-z0-9-]+#gpu-node#g' \
   -e 's#Meditron team#Anonymous authors#g' \
   -e 's#(EPFLiGHT|LiGHTers-playground|lighters-playground|fabnemEPFL)#anonymous#g' \
+  -e 's#Run:ai pod#container#g' -e 's#Run:ai#container#g' \
   -e 's#[Cc]lariden#cluster#g' -e 's#CSCS#HPC site#g' -e 's#/capstor#/store#g' -e 's#/iopsstor#/scratch#g'
 
 # Commit hashes of this repository (full or abbreviated) would lead to the public repository,
@@ -105,7 +106,7 @@ PY
 if [[ -n "$LEFT" ]]; then echo "commit hashes or GPU UUIDs remain in:" >&2; echo "$LEFT" >&2; exit 1; fi
 
 
-LEFT="$(grep -rIilE 'lightscratch|fabnem|epfl|meditron|lighters|cscs|clariden|capstor|swissai|/users/nemo' "$D" || true)"
+LEFT="$(grep -rIilE 'lightscratch|fabnem|epfl|meditron|lighters|cscs|clariden|capstor|swissai|/users/nemo|run:ai' "$D" || true)"
 if [[ -n "$LEFT" ]]; then echo "identifying strings remain in:" >&2; echo "$LEFT" >&2; exit 1; fi
 rm -f "$OUT"; (cd "$STAGE" && zip -qrX "$OUT" mmirage)
 echo "wrote $OUT ($(du -h "$OUT" | cut -f1))"
