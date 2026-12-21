@@ -62,6 +62,8 @@ The inputs are the run summaries, per-run energy files and workload metadata und
 - Exactly four GPUs on the node, all H100 (or, for step 5, all A100). The drivers stop if the
   count or the model differs.
 - [uv](https://docs.astral.sh/uv/) and Python 3.12.
+- `git`, `rsync`, `curl`, `unzip` and `diff`. The H100 driver calls `git` even though the archive
+  has no git history.
 - A Hugging Face token whose account has accepted the terms of the gated
   [`UCSC-VLAA/MedTrinity-25M`](https://huggingface.co/datasets/UCSC-VLAA/MedTrinity-25M) dataset.
 - Disk space for two 4B-parameter models, the datasets and the recovery state.
@@ -166,14 +168,22 @@ If a run stops halfway, rerun it with `PUBLICATION_RESUME=1` set: the driver the
 directories, skips the stage units recorded as completed in
 `experiments/publication/status.json`, restarts the unit that failed, and runs the endpoint
 stage again in full. Both drivers support it. A resumed H100 run prepares the workloads and
-downloads the models again from the Hub; if a revision moved since the interrupted run, the
-manifest changes (see [Dataset and model revisions](#dataset-and-model-revisions)) and you
-should start over without `PUBLICATION_RESUME`.
+downloads the models again from the Hub, then rewrites the manifest. Save the interrupted run's
+manifest first and compare after the resumed run:
+
+```bash
+cp experiments/scaling/workload/publication_manifest.json ../interrupted_manifest.json
+PUBLICATION_RESUME=1 bash experiments/publication/run_h100.sh
+diff ../interrupted_manifest.json experiments/scaling/workload/publication_manifest.json
+```
+
+If a workload hash or a revision differs, the results mix two inputs: start over without
+`PUBLICATION_RESUME`.
 
 ### 6. Run the Data Designer client comparison (Setup 1, A100)
 
-The drivers do not run this. Run it on the A100 node after step 5 (it uses the committed
-1,000-prompt workload):
+The drivers do not run this. Run it on the A100 node after step 5 (it uses the 1,000-prompt
+workload that the H100 run prepared and step 5 copied):
 
 ```bash
 uv venv -p 3.12 .venv-data_designer
@@ -189,9 +199,10 @@ python $B/scripts/run.py --workload-dir $B/workload \
   --model-path "$MODEL" --model-revision "$REV" --data-designer-python .venv-data_designer/bin/python
 ```
 
-`MODEL` is the local copy of the paper's model revision; `--model-path` makes the server, the
-clients and the tokenizer all load it. `--rotate-order` shifts the order of the three clients by
-one position per repetition.
+`MODEL` is the local copy of the model revision that the H100 run recorded (the paper's, unless
+the Hub moved; see [Dataset and model revisions](#dataset-and-model-revisions)); `--model-path`
+makes the server, the clients and the tokenizer all load it. `--rotate-order` shifts the order
+of the three clients by one position per repetition.
 
 Data Designer sends each question as a chat message and lets the server apply the chat template.
 To check that this gives the same prompts as the workload, run on any machine (no GPU needed):
