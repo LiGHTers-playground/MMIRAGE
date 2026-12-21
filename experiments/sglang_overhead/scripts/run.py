@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run per-path overhead repetitions for the hardware comparison experiment.
+"""Setup 1: run each client against its own fresh SGLang server, per repetition.
 
-Each repetition starts a fresh serving stack per path and measures the path
-end-to-end: raw SGLang and MMIRAGE over one SGLang server, and DataTrove / NeMo
-Curator as native one-GPU workers with their own vLLM server. Run the same
-``--output-dir`` command on an A100 and an H100 pod and compare the summary.
+The paper's runs use the clients ``raw_sglang``, ``mmirage_sglang`` and, on A100,
+``data_designer``. Each client and repetition gets a newly started server with
+the same settings, warmed up before the timed window. The ``datatrove`` and
+``nemo_curator`` paths (one-GPU workers with their own vLLM server) exist but
+were not used for the paper.
 """
 
 from __future__ import annotations
@@ -767,7 +768,7 @@ def main() -> None:
         "workload": workload_metadata,
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
         "environment": (
-            f"one {gpu_label} target, Run:ai pod, no Slurm, same pod for all paths; "
+            f"one {gpu_label} target, same machine for all paths; "
             f"CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '(unset)')}"
         ),
     }

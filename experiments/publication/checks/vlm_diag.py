@@ -1,6 +1,6 @@
 """Diagnostic: does the image reach the VLM on each engine, and does MMIRAGE's output depend on it?
 
-Run from the mmirage-pub clone root with any python (stdlib only). Expects:
+Run from the repository root with any python (stdlib only). Expects:
   SGLang server on :30010 (engine of MMIRAGE and Direct SGLang)
   vLLM server on :30011   (engine of DataTrove and NeMo Curator)
 """

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical unattended H100 publication suite.
+# Run every H100 experiment of the paper, one stage after the other.
 # Usage: bash experiments/publication/run_h100.sh [--dry-run]
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -129,4 +129,4 @@ TEXT_MODEL_REV="$(python -c 'import json; print(json.load(open("experiments/scal
 python "$OVERHEAD_RUN" --workload-dir "$REPO_ROOT/experiments/sglang_overhead/workload" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/h100" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"
 for n in 250 500; do python "$OVERHEAD_RUN" --workload-dir "$REPO_ROOT/experiments/sglang_overhead/workload_n$n" --output-dir "$REPO_ROOT/experiments/sglang_overhead/results/h100_n$n" --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$TEXT_MODEL_REV"; done
 echo "=== H100 publication suite complete ==="
-echo "For a separate A100 node, copy/share experiments/scaling/workload/ and experiments/sglang_overhead/workload/."
+echo "For the A100 run, copy experiments/{scaling,sglang_overhead,text_shortening,vlm_enrichment}/workload*/ to the A100 node (see REPRODUCE.md, step 5)."

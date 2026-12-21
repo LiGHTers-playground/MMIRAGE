@@ -21,7 +21,8 @@ rm -f "$D/docker/Dockerfile.cscs" "$D/experiments/publication/build_supplement.s
 sed -i '/requirements-cscs-lock.txt/d' "$D/pyproject.toml"
 
 # Result summaries: metrics, energy logs and workload metadata only.
-( cd "$MIRROR/mmirage-pub" && find experiments -type f \
+# Only the experiment directories that exist in the repository; the mirror also holds older ones.
+( cd "$MIRROR/mmirage-pub" && find experiments/{sglang_overhead,scaling,recovery,text_shortening,vlm_enrichment} -type f \
     \( -path '*/results*' -o -path '*/workload*/metadata.json' -o -name publication_manifest.json -o -name model_revisions.json \) \
     \( -name '*.csv' -o -name '*.json' -o -name '*.yaml' -o -name '*.tex' \) -print0 \
   | xargs -0 cp --parents -t "$D" )
@@ -64,6 +65,44 @@ find "$D" -type f \( -name '*.png' -o -name '*.pdf' \) -prune -o -type f -print0
   -e 's#Meditron team#Anonymous authors#g' \
   -e 's#(EPFLiGHT|LiGHTers-playground|lighters-playground|fabnemEPFL)#anonymous#g' \
   -e 's#[Cc]lariden#cluster#g' -e 's#CSCS#HPC site#g' -e 's#/capstor#/store#g' -e 's#/iopsstor#/scratch#g'
+
+# Commit hashes of this repository (full or abbreviated) would lead to the public repository,
+# and GPU UUIDs identify the machines. Model and dataset revisions are kept: they are not
+# commits of this repository.
+git -C "$REPO" rev-list --all > "$STAGE/commits.txt"
+python3 - "$D" "$STAGE/commits.txt" <<'PY'
+import re, sys
+from pathlib import Path
+root, commits = Path(sys.argv[1]), open(sys.argv[2]).read().split()
+by_prefix = {c[:7] for c in commits}
+def is_commit(h):
+    return h[:7] in by_prefix and any(c.startswith(h) for c in commits if c[:7] == h[:7])
+hexes = re.compile(r"\b[0-9a-f]{7,40}\b")
+uuids = re.compile(r"GPU-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+for p in root.rglob("*"):
+    if not p.is_file() or p.suffix in {".png", ".pdf", ".svg", ".ico"}:
+        continue
+    try:
+        s = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        continue
+    t = uuids.sub("GPU-<uuid>", hexes.sub(lambda m: "<commit>" if is_commit(m.group()) else m.group(), s))
+    if t != s:
+        p.write_text(t, encoding="utf-8")
+PY
+LEFT="$(python3 - "$D" "$STAGE/commits.txt" <<'PY'
+import re, sys
+from pathlib import Path
+root, commits = Path(sys.argv[1]), set(open(sys.argv[2]).read().split())
+short = {c[:7] for c in commits}
+for p in root.rglob("*"):
+    if p.is_file() and p.suffix not in {".png", ".pdf", ".svg", ".ico"}:
+        s = p.read_bytes().decode("utf-8", "ignore")
+        if re.search(r"GPU-[0-9a-f]{8}-", s) or any(h[:7] in short for h in re.findall(r"\b[0-9a-f]{7,40}\b", s)):
+            print(p)
+PY
+)"
+if [[ -n "$LEFT" ]]; then echo "commit hashes or GPU UUIDs remain in:" >&2; echo "$LEFT" >&2; exit 1; fi
 
 
 LEFT="$(grep -rIilE 'lightscratch|fabnem|epfl|meditron|lighters|cscs|clariden|capstor|swissai|/users/nemo' "$D" || true)"

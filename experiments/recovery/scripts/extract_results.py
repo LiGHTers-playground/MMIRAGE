@@ -361,7 +361,7 @@ def main() -> None:
 
     payload = {
         "created_at": datetime.now().astimezone().isoformat(),
-        "interpretation": "Kubernetes terminates selected pods; MMIRAGE recovery semantics are shard-scoped state detection and rerunning only incomplete shards. This is not evidence of a native Kubernetes backend.",
+        "interpretation": "The controller sends SIGTERM to selected shard processes; MMIRAGE detects the incomplete shards from their state and reruns only those.",
         "individual_runs": rows,
         "summary_mean_std": build_summary(rows),
     }

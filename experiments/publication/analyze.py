@@ -87,6 +87,10 @@ def per_rep_metrics(
     out["tok_per_row"] = mean_sd(
         [t / n if t and n else None for t, n in zip(toks, nrows)]
     )
+    in_toks = [num(r.get("total_input_tokens")) for r in rows]
+    out["in_tok_per_row"] = mean_sd(
+        [t / n if t and n else None for t, n in zip(in_toks, nrows)]
+    )
     return out
 
 
@@ -136,7 +140,7 @@ def overhead(hw: str) -> Dict[str, Any]:
             }
         raw, mm = paths["raw_sglang"], paths["mmirage_sglang"]
         d: Dict[str, Any] = {"n": n, "paths": paths}
-        # Each repetition runs raw then MMIRAGE against the same server: pair them.
+        # Each repetition runs raw then MMIRAGE, each against a fresh server: pair them by repetition.
         by_rep: Dict[str, Dict[str, Dict[str, str]]] = {}
         for r in rows:
             by_rep.setdefault(r["repetition"], {})[r["path"]] = r
@@ -205,7 +209,7 @@ def overhead(hw: str) -> Dict[str, Any]:
 
 
 def client_comparison() -> Dict[str, Any]:
-    """Raw SGLang, MMIRAGE and Data Designer as clients of one A100 server (1,000 prompts).
+    """Raw SGLang, MMIRAGE and Data Designer on one A100, each against a fresh server (1,000 prompts).
 
     The client order rotates by one position per repetition; differences are paired
     with the raw client of the same repetition.
@@ -349,6 +353,8 @@ def macros(data: Dict[str, Any]) -> List[str]:
                     fmt(m["wh_per_1k"], 2 if tcode == "Text" else 1),
                 )
                 put(f"{tp}{tcode}{c}TokPerRow", fmt(m["tok_per_row"], 0, sd=False))
+                if c == "MM":
+                    put(f"{tp}{tcode}{c}InTokPerRow", fmt(m["in_tok_per_row"], 0, sd=False))
         ov = data["overhead"].get(hw, {})
         for n, d in ov.items():
             if n == "fit":
@@ -397,6 +403,15 @@ def macros(data: Dict[str, Any]) -> List[str]:
     if rises:
         put("EnergyRiseMin", f"{min(rises):.0f}")
         put("EnergyRiseMax", f"{max(rises):.0f}")
+    diag = data.get("vlm_diag")
+    if diag:
+        with_img = [r["prompt_tokens_with_image"] for r in diag["rows"]]
+        img = {r["prompt_tokens_with_image"] - r["prompt_tokens_text_only"] for r in diag["rows"]}
+        put("VLMDiagRows", str(len({r["id"] for r in diag["rows"]})))
+        put("VLMDiagPromptTokMin", str(min(with_img)))
+        put("VLMDiagPromptTokMax", str(max(with_img)))
+        if len(img) == 1:
+            put("VLMDiagImageTok", str(img.pop()))
     rec = data["recovery"]
     for cond, name in (
         ("baseline", "Baseline"),
@@ -567,6 +582,7 @@ def main() -> int:
         "overhead": {hw: overhead(hw) for hw in HW_PREFIX},
         "recovery": recovery(args.recovery_root),
         "clients": client_comparison(),
+        "vlm_diag": json.loads((EXP / "publication" / "checks" / "vlm_diag.json").read_text()),
     }
     args.json.write_text(json.dumps(data, indent=2, default=str) + "\n")
     if args.macros:

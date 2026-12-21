@@ -36,15 +36,15 @@ audit recounts all paths with the tokenizer.
 
 ## Measurements
 
-- **Window.** For complete runners: from the launch of the workers to the exit of the last
+- Measured window: for complete runners, from the launch of the workers to the exit of the last
   one, model loading included, final merge excluded. For Setup 1: each client's request window,
   server start-up and warm-up excluded.
-- **GPU energy.** The change in NVML's cumulative energy counter over the window, summed over
+- GPU energy: the change in NVML's cumulative energy counter over the window, summed over
   every allocated GPU, including idle ones (`experiments/_shared/gpu_energy.py`). A power trace
   sampled every 0.5 s is integrated as a check: in the paper's runs the two agree within 2.7%
   per run and within 3.9% per GPU. Both come from NVML; there is no external meter, and CPUs,
   memory, storage, network and cooling are not measured.
-- **Derived values.** Allocated GPU time = GPUs × wall time; per-1,000-row values divide by the
+- Derived values: allocated GPU time = GPUs × wall time; per-1,000-row values divide by the
   processed rows of the run (all runs processed every row). Mean power = energy / wall time.
   Speedup and efficiency are relative to the same framework's one-GPU mean.
 
@@ -67,13 +67,15 @@ the raw client's throughput.
 5,430 UltraChat-200k rows (revision `8049631c405a`, sampled with seed 20260813), rewritten into
 a 4–6-sentence assistant response; temperature 0, at most 256 tokens. 1, 2 and 4 GPUs on GPU 0,
 GPUs 0–1 and GPUs 0–3, on H100 and on A100. Direct SGLang is a complete runner around the same
-engine as MMIRAGE, so this setup compares execution paths, not engines.
+engine as MMIRAGE. DataTrove and NeMo Curator use vLLM, so their differences from MMIRAGE mix
+engine and integration.
 
 ## Setup 3: recovery (`recovery/`)
 
 The first 4,000 rows of the Setup 2 sampling, in 16 shards of 250 rows, run in waves of four
-shards, one per GPU, on four H100. `run_local.py` sends SIGTERM to the target shards 30 s after
-their wave starts: shard 3 (one failure), or shards 1, 5, 9 and 13, all on GPU 1 (four failures).
+shards, one per GPU, on four H100. In each wave that holds a target shard, `run_local.py` waits until the target shard
+has marked itself running, waits 30 s more, then sends it SIGTERM: shard 3 (one failure), or
+shards 1, 5, 9 and 13, all on GPU 1 (four failures).
 A run is rejected if a target shard finishes before the kill. A shard writes its output only when
 it completes, so a killed shard leaves nothing and its retry recomputes all of its rows. The
 retry relaunches the shards that MMIRAGE's shard state marks incomplete, in one wave;
@@ -86,14 +88,14 @@ compare their recovery. A full restart was not measured.
 
 ## Setup 4: other tasks (`text_shortening/`, `vlm_enrichment/`)
 
-- **Text shortening.** 9,471 CNN/DailyMail 3.0.0 articles, two-to-three-sentence summaries,
+- Text shortening: 9,471 CNN/DailyMail 3.0.0 articles, two-to-three-sentence summaries,
   at most 128 tokens. MMIRAGE, DataTrove, NeMo Curator.
-- **VLM.** 200 rows of MedTrinity-25M `25M_demo` (train split, revision `89e5c684`), the first
+- VLM: 200 rows of MedTrinity-25M `25M_demo` (train split, revision `89e5c684`), the first
   unique sample ids after a shuffle with seed 20260813, with their images.
   `Qwen/Qwen3-VL-4B-Instruct`, temperature 0, top-p 1, at most 1,024 tokens; the prompt asks to
   reformat the caption in markdown, and the image is sent with it. MMIRAGE, Direct SGLang,
-  DataTrove, NeMo Curator. `checks/vlm_diag.json` confirms that every path receives the image
-  (prompt tokens with the image exceed those without by 258 on both engines).
+  DataTrove, NeMo Curator. `checks/vlm_diag.json` records a check on ten rows: sent
+  with the image, the prompt has 258 more tokens than without it, on both engines.
 
 Both tasks run on four H100 and four A100 GPUs.
 

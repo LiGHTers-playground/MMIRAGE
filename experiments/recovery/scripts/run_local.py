@@ -2,13 +2,10 @@
 """Local shard-recovery runner (no Kubernetes).
 
 Runs the same MMIRAGE shard-recovery experiment as
-``run_k8s.py`` but from a single pod terminal without creating
-Kubernetes pods. Each logical shard is a local subprocess that runs the same
-pod entrypoint (``run_pod.py``); one GPU is pinned per
-concurrent shard through ``CUDA_VISIBLE_DEVICES``. The deliberate pod
-termination of the Kubernetes experiment is emulated by sending ``SIGTERM`` to
-the selected wrapper processes, which the wrapper records as MMIRAGE shard
-failure exactly as it does for a terminated Kubernetes pod.
+``run_k8s.py`` on a single machine, without Kubernetes. Each shard is a local
+subprocess running ``run_pod.py`` on one GPU (``CUDA_VISIBLE_DEVICES``). A
+failure is a ``SIGTERM`` sent to the selected shard processes, which MMIRAGE
+records as a failed shard.
 
 The controller/raw_logs directory layout written here matches
 ``run_k8s.py`` so that ``extract_results.py`` consumes the results unchanged.

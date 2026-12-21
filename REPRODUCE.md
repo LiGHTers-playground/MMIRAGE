@@ -2,12 +2,12 @@
 
 This repository holds the MMIRAGE library (`src/mmirage/`), the benchmark harness used for the
 paper (`experiments/`), and, in the review archive, the measurements the paper's numbers come
-from. There are two levels of reproduction:
+from. You can reproduce at two levels:
 
 1. **Recompute the paper's numbers and figures from the stored measurements.** No GPU needed;
-   takes seconds. See [Regenerate the results](#regenerate-the-results-without-gpus).
-2. **Rerun the experiments.** Needs a node with four H100 80GB GPUs and, for the accelerator
-   comparison, a node with four A100 80GB GPUs.
+   it takes seconds. See [Recompute the numbers](#recompute-the-numbers-without-gpus).
+2. **Rerun the experiments.** You need a node with four H100 80GB GPUs and, for the accelerator
+   comparison, a node with four A100 80GB GPUs. See [Rerun the experiments](#rerun-the-experiments).
 
 `experiments/publication/PROTOCOL.md` describes what each experiment measures and how;
 `experiments/publication/ENVIRONMENTS.md` describes the Python environments.
@@ -30,28 +30,63 @@ the `--rotate-order` and `--stages` options, and documentation and packaging fix
 each run is recorded in `experiments/scaling/workload/publication_manifest.json` (anonymized in
 the archive).
 
-## Prerequisites
+**Data in the archive.** The archive contains no UltraChat, CNN/DailyMail or MedTrinity rows,
+images, captions or generated records, except short excerpts of UltraChat and CNN/DailyMail
+outputs in `experiments/publication/checks/out_audit.json`. It does contain the 1,000 rendered
+s1K-1.1 prompts of Setup 1 (`experiments/sglang_overhead/workload/`; s1K-1.1 is MIT-licensed).
 
-- Linux with NVIDIA drivers (the runs used driver 580.196.11) and `nvidia-smi`.
-- Exactly four GPUs per node: the drivers check the count and that all are H100 (or A100).
+## Recompute the numbers without GPUs
+
+You need [uv](https://docs.astral.sh/uv/). From the directory that holds the archive:
+
+```bash
+unzip supplementary_code.zip
+cd mmirage
+uv run --no-project --with matplotlib --with pyyaml python experiments/publication/analyze.py \
+  --recovery-root experiments/recovery/publication_root \
+  --json /tmp/results.json --macros /tmp/results_macros.tex --figures /tmp/figures
+diff /tmp/results_macros.tex experiments/publication/results/results_macros.tex && echo identical
+```
+
+The last line prints `identical`. `results_macros.tex` holds every measured value the paper
+prints (the paper's LaTeX reads this file directly); `/tmp/figures/` holds Figures 2 and 3.
+The inputs are the run summaries, per-run energy files and workload metadata under
+`experiments/*/results*/`, and the recovery evidence under
+`experiments/recovery/publication_root/`.
+
+## Rerun the experiments
+
+### 1. Check the prerequisites
+
+- Linux with NVIDIA drivers and `nvidia-smi` (the paper's runs used driver 580.196.11).
+- Exactly four GPUs on the node, all H100 (or, for step 5, all A100). The drivers stop if the
+  count or the model differs.
 - [uv](https://docs.astral.sh/uv/) and Python 3.12.
-- A Hugging Face token in `HF_TOKEN`, with the terms of the gated
-  [`UCSC-VLAA/MedTrinity-25M`](https://huggingface.co/datasets/UCSC-VLAA/MedTrinity-25M) dataset
-  accepted on the Hub. All datasets and models are downloaded at pinned revisions.
-- Disk space for two 4B-parameter model snapshots and the datasets. The drivers put the Hugging Face cache and the
-  recovery state under `MMIRAGE_RECOVERY_ROOT` (default `/workspace/mmirage-recovery`); set it to
-  a writable directory.
+- A Hugging Face token whose account has accepted the terms of the gated
+  [`UCSC-VLAA/MedTrinity-25M`](https://huggingface.co/datasets/UCSC-VLAA/MedTrinity-25M) dataset.
+- Disk space for two 4B-parameter models, the datasets and the recovery state.
 
-The archive contains no dataset rows, images, captions, or generated records, except short
-excerpts of UltraChat and CNN/DailyMail outputs in the output-audit file.
+### 2. Make a working copy
 
-## Environments
+The drivers delete the result directories they are about to write, including the shipped
+measurements, so work in a copy:
 
-From the repository root:
+```bash
+unzip supplementary_code.zip
+cp -r mmirage mmirage-rerun
+cd mmirage-rerun
+```
+
+All later commands run from `mmirage-rerun/`. The untouched `mmirage/` keeps the paper's
+measurements and manifest, which [Dataset and model revisions](#dataset-and-model-revisions)
+compares against.
+
+### 3. Create the environments
 
 ```bash
 # Main environment: MMIRAGE, SGLang, workload preparation, orchestration, analysis.
-uv venv -p 3.12 .venv && source .venv/bin/activate
+uv venv -p 3.12 .venv
+source .venv/bin/activate
 uv pip install -e ".[gpu,experiments]"
 
 # One environment per competitor (vLLM 0.23.0 in each), pinned by lockfile.
@@ -59,59 +94,88 @@ for env in datatrove nemo_curator ray_data_llm; do
   uv venv -p 3.12 .venv-$env
   uv pip install -p .venv-$env/bin/python -r experiments/publication/environment/${env}_uv_lock.txt
 done
-
-# Only for the Data Designer client run (Setup 1, A100).
-uv venv -p 3.12 .venv-data_designer
-uv pip install -p .venv-data_designer/bin/python data-designer==1.2.0 transformers
 ```
 
-The drivers find the competitor environments at `.venv-<name>/bin/python`, or at the paths in
-`MMIRAGE_DATATROVE_PYTHON`, `MMIRAGE_NEMO_CURATOR_PYTHON`, `MMIRAGE_RAY_DATA_LLM_PYTHON`.
-Run the drivers with the main environment activated.
+Keep the main environment activated (`source .venv/bin/activate`) for every later command. The
+drivers find the competitor environments at `.venv-<name>/bin/python`; to put them elsewhere, set
+`MMIRAGE_DATATROVE_PYTHON`, `MMIRAGE_NEMO_CURATOR_PYTHON` and `MMIRAGE_RAY_DATA_LLM_PYTHON` to
+their interpreters.
 
-## Run the experiments
-
-**Work in a fresh copy of the archive.** The drivers delete the result directories they are
-about to write, including the shipped measurements.
-
-### Four H100 GPUs
+### 4. Run the H100 suite
 
 ```bash
-export HF_TOKEN=...                       # or put it in ~/keys/hf_key.txt
+export HF_TOKEN=hf_...                          # or put the token in ~/keys/hf_key.txt
 export MMIRAGE_RECOVERY_ROOT=$PWD/../recovery-root
-bash experiments/publication/run_h100.sh --dry-run   # prints every command, runs nothing
+mkdir -p "$MMIRAGE_RECOVERY_ROOT"
+bash experiments/publication/run_h100.sh --dry-run
 bash experiments/publication/run_h100.sh
 ```
 
-The driver runs, in order: preflight checks; workload preparation for every setup; model
-download at the pinned revisions, after which it switches Hugging Face to offline mode;
-the publication manifest (code commit, workload hashes, revisions, GPU inventory); then
-scaling, recovery, text shortening, VLM, and the endpoint benchmark at 1,000, 250 and
-500 prompts. Each stage runs on its own; nothing overlaps on the GPUs.
+The dry run first runs the same checks as the real run (token, environments, four H100 GPUs), so
+run it on the GPU node. It then prints the commands of the scaling, recovery, text and VLM stages
+and a one-line summary of the endpoint stage, and changes no workload or result.
 
-### Four A100 GPUs
+The real run executes, in order: those checks; workload preparation for every setup; model
+download, after which it switches Hugging Face to offline mode; the publication manifest (code
+commit, workload hashes, dataset and model revisions, GPU inventory); then scaling, recovery, text
+shortening, VLM, and the endpoint benchmark at 1,000, 250 and 500 prompts. Stages run one after
+the other; nothing overlaps on the GPUs. The Hugging Face cache and the recovery state go under
+`$MMIRAGE_RECOVERY_ROOT`. The run ends with `=== H100 publication suite complete ===`.
 
-Copy the H100 checkout's `experiments/*/workload*/` directories to the A100 node without
-modifying them (the driver checks their hashes against the H100 manifest, and that the code
-commit matches), then:
+### 5. Run the A100 suite
+
+The A100 run reuses the H100 workloads and refuses to start if their hashes or the model
+revisions differ from the H100 manifest. It also compares the git commit, but a copy of the
+archive has no git history, so both nodes report `no-git` and that check passes whatever the
+code; making sure both nodes run the same code is up to you. On the A100 node:
+
+1. Make a working copy of the same archive as in step 2, and create the main, `datatrove` and
+   `nemo_curator` environments as in step 3.
+2. Copy the workloads that the H100 run wrote, without modifying them. Replace `h100-node` and
+   the path with yours:
+
+   ```bash
+   for d in scaling sglang_overhead text_shortening vlm_enrichment; do
+     rsync -a --include='workload*/***' --exclude='*' \
+       "h100-node:/path/to/mmirage-rerun/experiments/$d/" "experiments/$d/"
+   done
+   ```
+
+3. Run:
+
+   ```bash
+   export HF_TOKEN=hf_...
+   bash experiments/publication/run_a100.sh --dry-run
+   bash experiments/publication/run_a100.sh
+   ```
+
+The run executes the stages `scaling` (1, 2, 4 GPUs), `text`, `vlm` and `overhead` (1,000, 250
+and 500 prompts); there is no recovery stage on A100. It ends with
+`=== A100 publication suite complete ===`. The Hugging Face cache goes to `$HF_HOME` (default
+`~/.cache/huggingface`).
+
+To run only some stages, use instead, for example:
 
 ```bash
-bash experiments/publication/run_a100.sh --dry-run
-bash experiments/publication/run_a100.sh                    # all stages
-bash experiments/publication/run_a100.sh --stages text,vlm  # a subset
+bash experiments/publication/run_a100.sh --stages text,vlm
 ```
 
-Stages: `scaling` (1, 2, 4 GPUs), `text`, `vlm`, `overhead` (1,000, 250, 500 prompts). There
-is no recovery stage on A100. `PUBLICATION_RESUME=1` keeps existing results of a stage.
+If a run stops halfway, rerun it with `PUBLICATION_RESUME=1` set: the driver then keeps the result
+directories, skips the stage units recorded as completed in
+`experiments/publication/status.json`, restarts the unit that failed, and runs the endpoint
+stage again in full. Both drivers support it.
 
-### Data Designer client run (Setup 1, A100)
+### 6. Run the Data Designer client comparison (Setup 1, A100)
 
-Not part of the drivers. After the A100 `overhead` stage (which prepares nothing new: it reads
-`experiments/sglang_overhead/workload/`):
+The drivers do not run this. Run it on the A100 node after step 5 (it uses the committed
+1,000-prompt workload):
 
 ```bash
+uv venv -p 3.12 .venv-data_designer
+uv pip install -p .venv-data_designer/bin/python data-designer==1.2.0 transformers
+
 B=experiments/sglang_overhead
-REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/model_revisions.json"))["Qwen/Qwen3-4B"])')
+REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/publication_manifest.json"))["models"]["Qwen/Qwen3-4B"])')
 python $B/scripts/run.py --workload-dir $B/workload \
   --output-dir $B/results/a100_data_designer \
   --frameworks raw_sglang,mmirage_sglang,data_designer --rotate-order \
@@ -119,24 +183,107 @@ python $B/scripts/run.py --workload-dir $B/workload \
   --model-revision "$REV" --data-designer-python .venv-data_designer/bin/python
 ```
 
-`--rotate-order` shifts the order of the three clients by one position per repetition. To check
-that Data Designer's prompts render identically to the workload's, run
-`$B/scripts/data_designer_client.py --check-prompts` (see its `--help`); on CPU,
-`apply_chat_template` reproduces all 1,000 workload prompts exactly.
+`--rotate-order` shifts the order of the three clients by one position per repetition.
 
-### Endpoint benchmark alone
+Data Designer sends each question as a chat message and lets the server apply the chat template.
+To check that this gives the same prompts as the workload, run on any machine (no GPU needed):
+
+```bash
+.venv-data_designer/bin/python - "$REV" <<'PY'
+import json, sys
+from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-4B", revision=sys.argv[1])
+rows = [json.loads(l) for l in open("experiments/sglang_overhead/workload/prompts.jsonl")]
+bad = sum(tok.apply_chat_template([{"role": "user", "content": r["prompt_text"]}], tokenize=False,
+          add_generation_prompt=True, enable_thinking=False) != r["prompt"] for r in rows)
+print(f"{len(rows)} prompts, {bad} mismatches")
+PY
+```
+
+On the paper's workload it prints `1000 prompts, 0 mismatches`.
+
+### 7. Bring the results together and recompute the numbers
+
+Copy the A100 results to the H100 node, next to the H100 results (the names do not collide):
+
+```bash
+# On the H100 node, in mmirage-rerun/. Replace a100-node and the path with yours.
+A=a100-node:/path/to/mmirage-rerun/experiments
+rsync -a $A/scaling/results/a100/ experiments/scaling/results/a100/
+rsync -a $A/text_shortening/results_a100/ experiments/text_shortening/results_a100/
+rsync -a $A/vlm_enrichment/results_a100/ experiments/vlm_enrichment/results_a100/
+rsync -a --include='a100*/***' --exclude='*' $A/sglang_overhead/results/ experiments/sglang_overhead/results/
+```
+
+Then recompute the numbers and figures from your measurements:
+
+```bash
+mkdir -p rerun
+python experiments/publication/analyze.py --recovery-root "$MMIRAGE_RECOVERY_ROOT" \
+  --json rerun/results.json --macros rerun/results_macros.tex --figures rerun/figures
+diff ../mmirage/experiments/publication/results/results_macros.tex rerun/results_macros.tex
+```
+
+The diff shows how your numbers differ from the paper's.
+
+The output checks in `experiments/publication/checks/` read the generated records, so run them
+after this step, on the H100 node, from `mmirage-rerun/`. Each overwrites the `.json` file next
+to it, which holds the paper's result (the untouched `mmirage/` keeps a copy):
+
+```bash
+python experiments/publication/checks/out_audit.py    # completeness, empty rows, cap hits
+python experiments/publication/checks/agreement.py    # identical rows between paths
+bash experiments/publication/checks/vlm_diag.sh       # needs two free GPUs; reads results_a100 (RES=results for H100)
+```
+
+### Run only the endpoint benchmark
+
+Setup 1 alone needs one GPU and only the main environment. Run it in your working copy
+(step 2); it overwrites the files in `results/h100/`:
 
 ```bash
 B=experiments/sglang_overhead
-python $B/scripts/prepare_workload.py --output-dir $B/workload --num-rows 1000
+REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/publication_manifest.json"))["models"]["Qwen/Qwen3-4B"])')
 python $B/scripts/run.py --workload-dir $B/workload --output-dir $B/results/h100 \
   --frameworks raw_sglang,mmirage_sglang --repetitions 3 --gpu-index 0 \
-  --concurrency 64 --max-tokens 1024 --temperature 0.0
+  --concurrency 64 --max-tokens 1024 --temperature 0.0 --model-revision "$REV"
 ```
 
-The 1,000-prompt workload is committed in `$B/workload/` (s1K-1.1 is MIT-licensed);
-regenerating it reproduces the hashes in the publication manifest
-(`prompts.jsonl` `25e645422447aa57…`, `warmup_prompts.jsonl` `7b031ad9f0fa9192…`).
+`--model-revision` pins the tokenizer, but the server loads whatever revision of
+`Qwen/Qwen3-4B` is current on the Hub (the drivers avoid this by downloading the model first and
+going offline). Check that it is still the paper's:
+`python -c 'from huggingface_hub import HfApi; print(HfApi().model_info("Qwen/Qwen3-4B").sha)'`
+should print `$REV`.
+
+The 1,000-prompt workload is committed in `$B/workload/`, so no preparation is needed. To
+regenerate it, run
+`python $B/scripts/prepare_workload.py --output-dir $B/workload --num-rows 1000 --dataset-revision 96c411f1fe4c49d20f0e2a1565f61e1a28b0b84d --model-revision "$REV"`;
+the result has the hashes in the publication manifest (`prompts.jsonl` `25e645422447aa57…`,
+`warmup_prompts.jsonl` `7b031ad9f0fa9192…`).
+
+## Dataset and model revisions
+
+The drivers download the revision that is current on the Hugging Face Hub when they run, then
+record it in `experiments/scaling/workload/publication_manifest.json`. The paper's runs used:
+
+| Repository | Revision |
+|---|---|
+| `Qwen/Qwen3-4B` | `1cfa9a7208912126459214e8b04321603b3df60c` |
+| `Qwen/Qwen3-VL-4B-Instruct` | `ebb281ec70b05090aa6165b016eac8ec08e71b17` |
+| `HuggingFaceH4/ultrachat_200k` | `8049631c405ae6576f93f445c6b8166f76f5505a` |
+| `cnn_dailymail` (3.0.0) | `96df5e686bee6baa90b8bee7c28b81fa3fa6223d` |
+| `UCSC-VLAA/MedTrinity-25M` (`25M_demo`) | `89e5c684794e5c4cc1af9e8f1a7798af7c937dbf` |
+| `simplescaling/s1K-1.1` | `96c411f1fe4c49d20f0e2a1565f61e1a28b0b84d` |
+
+After the H100 run, compare the two manifests:
+
+```bash
+diff ../mmirage/experiments/scaling/workload/publication_manifest.json \
+     experiments/scaling/workload/publication_manifest.json
+```
+
+The commit, GPU and commit-note fields always differ. If a hash or revision differs, a
+repository has moved on the Hub, and the workloads or the model differ from the paper's.
 
 ## Outputs
 
@@ -147,28 +294,12 @@ regenerating it reproduces the hashes in the publication manifest
 | 3 | `$MMIRAGE_RECOVERY_ROOT/{runs,native_competitors,results}/`, copied to `experiments/recovery/results/`; per-phase energy in `runs/<condition>/rep_<k>/energy/{initial,retry_1}/` |
 | 4 | `experiments/{text_shortening,vlm_enrichment}/results{,_a100}/` |
 
-Every timed run writes `gpu_energy.json`: the NVML energy-counter difference per GPU, the sum
-over the allocated GPUs, and the integral of a 0.5 s power trace as a cross-check.
+Each metered window writes a `gpu_energy.json`: the NVML energy-counter difference per GPU, the
+sum over the allocated GPUs, and the integral of a 0.5 s power trace as a cross-check. In
+Setup 1 the files are under each client's `energy/` directory, in Setup 3 under each phase's.
 
-The output checks in `experiments/publication/checks/` (`out_audit.py`, `agreement.py`,
-`vlm_diag.sh`) read the generated records, which only exist after a rerun; their results from the
-paper's runs are the `.json` files next to them.
-
-## Regenerate the results without GPUs
-
-The archive ships the measurements: run summaries, per-run energy files, workload metadata, and
-the recovery evidence under `experiments/recovery/publication_root/`. From the archive root:
-
-```bash
-uv run --no-project --with matplotlib --with pyyaml python experiments/publication/analyze.py \
-  --recovery-root experiments/recovery/publication_root \
-  --json /tmp/results.json --macros /tmp/results_macros.tex --figures /tmp/figures
-diff /tmp/results_macros.tex experiments/publication/results/results_macros.tex && echo identical
-```
-
-`results_macros.tex` holds the measured values the paper prints through LaTeX macros (the paper
-inputs this file directly); `figures/` holds Figures 2 and 3. The command above reproduces the
-shipped files exactly.
+The archive ships the paper's results of the output checks (`experiments/publication/checks/*.json`)
+but not the generated records they read.
 
 ## Limitations of the artifact
 
@@ -176,7 +307,7 @@ shipped files exactly.
   no Slurm submission script for the benchmarks.
 - Rerunning gives close but not identical numbers: timing depends on the host, and greedy
   decoding is not bit-identical across batch compositions (see the output audit).
-- The A100 run checks that the H100 workloads and code commit are unchanged; to run only the
-  A100 suite, run the H100 driver's preparation first or adapt the manifest check.
+- The A100 run needs the H100 run's workloads and manifest; to run only the A100 suite, run the
+  H100 driver's preparation steps first or adapt the manifest check.
 - The output audit covers the first timed repetition of each four-GPU run; the other repetitions
   are checked only for complete row counts.

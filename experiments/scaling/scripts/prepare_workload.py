@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Prepare the deterministic UltraChat workload shared by scaling and recovery.
 
-Writes the stable_id/source_index/prompt_text/prompt_sha256 rows used by H100
-strong scaling, the four-A100 transfer point, and the recovery experiment. All
-three consume byte-identical model inputs.
+Writes the stable_id/source_index/prompt_text/prompt_sha256 rows used by the
+scaling runs (H100 and A100) and the recovery experiment, so both read the same
+model inputs.
 
 With ``--shared-root`` the recovery-compatible files are also written under
 ``<shared-root>/data/ultrachat_200k/`` in the same schema (subset.jsonl plus an

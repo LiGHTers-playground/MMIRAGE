@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Canonical unattended four-GPU A100 publication transfer run.
-# Reuses the exact scaling, text, VLM and SGLang-overhead workloads produced on H100.
+# Run the A100 experiments of the paper on four A100 GPUs.
+# Reuses the scaling, text, VLM and SGLang-overhead workloads written by the H100 run.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$REPO_ROOT"
 DRY_RUN=0; STAGES="scaling text vlm overhead"

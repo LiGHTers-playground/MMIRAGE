@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Publication-safe native recovery wrapper.
+"""Run ``run_native_recovery_competitor.py`` with a stricter cleanup after a kill.
 
-It preserves the existing native recovery implementation but fixes the
-post-failure orphan-engine cleanup wait so a subsequent wave cannot start while
-GPU memory from a killed vLLM engine is still draining.
+A killed worker can leave its vLLM engine process running and holding GPU
+memory. This wrapper stops those processes, then waits (up to 90 s) until every
+GPU uses at most 500 MiB before the next wave starts, and fails otherwise.
+Everything else is the competitor controller unchanged.
 """
 
 from __future__ import annotations

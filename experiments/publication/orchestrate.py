@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Canonical publication experiment orchestration.
+"""Build and run, one after the other, the commands of one publication stage.
 
-This module contains no model/data transformation implementation. It builds and
-serially executes commands for the retained experiment runners. ``--dry-run``
-emits the complete logical plan without launching inference; the verification
-suite compares that plan against the frozen experiment/a-matrix-final baseline.
+The drivers (``run_h100.sh``, ``run_a100.sh``) call this once per stage. It only
+assembles commands for the experiment runners; it does no generation itself.
+``--dry-run --json`` prints every command of the stage without running any.
 """
 
 from __future__ import annotations

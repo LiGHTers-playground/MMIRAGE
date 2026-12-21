@@ -21,7 +21,7 @@ given in `MMIRAGE_DATATROVE_PYTHON`, `MMIRAGE_NEMO_CURATOR_PYTHON`, `MMIRAGE_RAY
 Python 3.12 environments that import vLLM need `SETUPTOOLS_USE_DISTUTILS=local`; the drivers set
 it.
 
-The paper's runs used Python 3.12.12, SGLang 0.5.10 and PyTorch 2.9.1+cu128 in the main
+The paper's runs used Python 3.12.12, SGLang 0.5.10 and PyTorch 2.9.1 in the main
 environment. The H100 driver records the GPU model, UUID, memory and driver version in the
 publication manifest, resolves the exact model revisions before any timed run, then sets
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. The A100 driver checks that the upstream model

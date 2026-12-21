@@ -1,6 +1,6 @@
 """Audit the final outputs: completeness, empties, cap hits, token lengths, and seeded spot checks.
 
-Run from the mmirage-pub clone root with .venv/bin/python. Reads repetition 1 of the
+Run from the repository root with .venv/bin/python. Reads repetition 1 of the
 4-GPU run of every path (all repetitions have processed_rows == input rows, see the CSVs).
 """
 
