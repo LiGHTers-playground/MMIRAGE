@@ -64,6 +64,10 @@ dev = [
 image_gen = [
   "sglang[diffusion]==0.5.10",
 ]
+# The experiment suite (experiments/) draws its figures with matplotlib.
+experiments = [
+  "matplotlib==3.11.1",
+]
 
 [project.scripts]
 mmirage = "mmirage.cli:main"

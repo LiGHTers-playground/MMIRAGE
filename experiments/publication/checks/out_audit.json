@@ -1,0 +1,327 @@
+{
+ "stats": {
+  "h100|UltraChat rewrite (Setup 2)|MMIRAGE": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 131,
+   "cap": 256,
+   "tok_mean": 125.6,
+   "tok_p50": 119,
+   "tok_p95": 190,
+   "tok_max": 256
+  },
+  "h100|UltraChat rewrite (Setup 2)|Direct SGLang": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 132,
+   "cap": 256,
+   "tok_mean": 125.6,
+   "tok_p50": 119,
+   "tok_p95": 190,
+   "tok_max": 256
+  },
+  "h100|UltraChat rewrite (Setup 2)|DataTrove": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 124,
+   "cap": 256,
+   "tok_mean": 125.7,
+   "tok_p50": 120,
+   "tok_p95": 188,
+   "tok_max": 256
+  },
+  "h100|UltraChat rewrite (Setup 2)|NeMo Curator": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 126,
+   "cap": 256,
+   "tok_mean": 126.0,
+   "tok_p50": 120,
+   "tok_p95": 190,
+   "tok_max": 256
+  },
+  "h100|CNN/DM summary (Setup 4)|MMIRAGE": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 184,
+   "cap": 128,
+   "tok_mean": 98.4,
+   "tok_p50": 98,
+   "tok_p95": 120,
+   "tok_max": 128
+  },
+  "h100|CNN/DM summary (Setup 4)|DataTrove": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 170,
+   "cap": 128,
+   "tok_mean": 98.3,
+   "tok_p50": 98,
+   "tok_p95": 120,
+   "tok_max": 128
+  },
+  "h100|CNN/DM summary (Setup 4)|NeMo Curator": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 184,
+   "cap": 128,
+   "tok_mean": 98.4,
+   "tok_p50": 98,
+   "tok_p95": 121,
+   "tok_max": 128
+  },
+  "h100|MedTrinity VLM (Setup 4)|MMIRAGE": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 159.0,
+   "tok_p50": 153,
+   "tok_p95": 234,
+   "tok_max": 301
+  },
+  "h100|MedTrinity VLM (Setup 4)|Direct SGLang": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 159.0,
+   "tok_p50": 153,
+   "tok_p95": 234,
+   "tok_max": 301
+  },
+  "h100|MedTrinity VLM (Setup 4)|DataTrove": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 158.3,
+   "tok_p50": 152,
+   "tok_p95": 224,
+   "tok_max": 333
+  },
+  "h100|MedTrinity VLM (Setup 4)|NeMo Curator": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 160.2,
+   "tok_p50": 155,
+   "tok_p95": 232,
+   "tok_max": 301
+  },
+  "a100|UltraChat rewrite (Setup 2)|MMIRAGE": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 126,
+   "cap": 256,
+   "tok_mean": 126.0,
+   "tok_p50": 120,
+   "tok_p95": 190,
+   "tok_max": 256
+  },
+  "a100|UltraChat rewrite (Setup 2)|Direct SGLang": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 130,
+   "cap": 256,
+   "tok_mean": 126.1,
+   "tok_p50": 120,
+   "tok_p95": 189,
+   "tok_max": 256
+  },
+  "a100|UltraChat rewrite (Setup 2)|DataTrove": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 124,
+   "cap": 256,
+   "tok_mean": 125.6,
+   "tok_p50": 119,
+   "tok_p95": 189,
+   "tok_max": 256
+  },
+  "a100|UltraChat rewrite (Setup 2)|NeMo Curator": {
+   "rows": 5430,
+   "unique_ids": 5430,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 130,
+   "cap": 256,
+   "tok_mean": 125.7,
+   "tok_p50": 119,
+   "tok_p95": 190,
+   "tok_max": 256
+  },
+  "a100|CNN/DM summary (Setup 4)|MMIRAGE": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 176,
+   "cap": 128,
+   "tok_mean": 98.4,
+   "tok_p50": 98,
+   "tok_p95": 120,
+   "tok_max": 129
+  },
+  "a100|CNN/DM summary (Setup 4)|DataTrove": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 159,
+   "cap": 128,
+   "tok_mean": 98.4,
+   "tok_p50": 98,
+   "tok_p95": 120,
+   "tok_max": 128
+  },
+  "a100|CNN/DM summary (Setup 4)|NeMo Curator": {
+   "rows": 9471,
+   "unique_ids": 9471,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 171,
+   "cap": 128,
+   "tok_mean": 98.4,
+   "tok_p50": 98,
+   "tok_p95": 120,
+   "tok_max": 128
+  },
+  "a100|MedTrinity VLM (Setup 4)|MMIRAGE": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 158.4,
+   "tok_p50": 153,
+   "tok_p95": 231,
+   "tok_max": 305
+  },
+  "a100|MedTrinity VLM (Setup 4)|Direct SGLang": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 159.2,
+   "tok_p50": 153,
+   "tok_p95": 232,
+   "tok_max": 301
+  },
+  "a100|MedTrinity VLM (Setup 4)|DataTrove": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 159.7,
+   "tok_p50": 154,
+   "tok_p95": 234,
+   "tok_max": 301
+  },
+  "a100|MedTrinity VLM (Setup 4)|NeMo Curator": {
+   "rows": 200,
+   "unique_ids": 200,
+   "empty": 0,
+   "reasoning_like": 0,
+   "at_cap": 0,
+   "cap": 1024,
+   "tok_mean": 160.0,
+   "tok_p50": 154,
+   "tok_p95": 235,
+   "tok_max": 289
+  }
+ },
+ "spot_checks_seed_20261216": {
+  "UltraChat rewrite (Setup 2)": {
+   "HuggingFaceH4/ultrachat_200k@8049631c405ae6576f93f445c6b8166f76f5505a:train_sft:1562:3b8465c534ea84d7": {
+    "MMIRAGE": "A doctor's day begins long before the sun rises, filled with the quiet hum of a hospital and the weight of responsibility. As the hours stretch on, the challenges of the job—difficult cases, long shifts, and the emotional toll of loss—take their toll, yet the drive to help others remains strong. Through vivid imagery, we see the doctor navigating the highs of a successful diagnosis and the lows of a heartbreaking failure, all while balancing the demands of their profession with the need for personal connection. The story reveals how the role of a doctor can shape a person's life, creating inne",
+    "Direct SGLang": "Dr. Elena begins her day at 5:30 a.m., the quiet of the hospital echoing with the hum of life. As she moves through the corridors, she reflects on the long hours and the emotional weight of her role, balancing the urgency of difficult cases with the need to stay composed. Each patient she tends to brings new challenges, testing her resilience and deepening her commitment to her craft. Yet, the toll of the profession is evident in the exhaustion that lingers long after her shift ends, affecting her relationships and inner peace. Through vivid imagery and emotional depth, her journey reveals the",
+    "DataTrove": "A doctor's day begins long before the sun rises, filled with the quiet hum of a hospital and the weight of responsibility. As the hours stretch on, the challenges of the job—difficult cases, long shifts, and the emotional toll of loss—take their toll, yet the drive to help others remains strong. Through the highs of successful treatments and the lows of heartbreaking failures, the doctor's journey is one of resilience and compassion. The profession shapes not only their career but also their personal life, testing relationships and creating inner conflicts that define their humanity. In the en",
+    "NeMo Curator": "A doctor's day begins long before the sun rises, filled with the quiet hum of a hospital and the weight of responsibility. As the hours stretch on, the challenges of the job—difficult cases, long shifts, and the emotional toll of loss—take their toll, yet the drive to help others remains strong. Through the highs of successful treatments and the lows of heartbreaking failures, the doctor's journey is one of resilience and compassion. The profession shapes not only their career but also their personal life, testing relationships and creating inner conflicts that define their humanity. In the en"
+   },
+   "HuggingFaceH4/ultrachat_200k@8049631c405ae6576f93f445c6b8166f76f5505a:train_sft:423:8a2d36dd69d6bedf": {
+    "MMIRAGE": "Certainly! Here's a country-style ballad that captures the emotional journey of a long-distance relationship. The lyrics weave themes of pining, loneliness, trust, and perseverance, set to a slow, plaintive melody. It tells the story of two people separated by distance, struggling to maintain their love through hardship and longing. The song highlights the challenges of staying connected while navigating the emotional highs and lows of being apart. With a heartfelt tone and storytelling style typical of country music, it aims to resonate with anyone who has experienced the bittersweet nature o",
+    "Direct SGLang": "Certainly! Here's a country-style ballad that captures the emotional journey of a long-distance relationship. The lyrics weave themes of pining, loneliness, trust, and perseverance, set to a slow, plaintive melody. It tells the story of two people separated by distance, struggling to maintain their love through hardship and longing. The song highlights the challenges of staying connected while navigating the emotional highs and lows of being apart. With a heartfelt tone and storytelling style typical of country music, it aims to resonate with anyone who has experienced the bittersweet nature o",
+    "DataTrove": "Certainly! Here's a country-style ballad that captures the emotional journey of a long-distance relationship. The lyrics weave themes of pining, loneliness, trust, and perseverance, set to a slow, plaintive melody. It tells the story of two people separated by distance, struggling to maintain their connection through love and hope. The song highlights the challenges of staying together while longing for each other. It’s a heartfelt tribute to the strength it takes to keep a relationship alive across miles. The melody is designed to be gentle and reflective, matching the emotional depth of the ",
+    "NeMo Curator": "I’d be happy to help you craft a country-style ballad that captures the emotional depth of a long-distance relationship. The song can weave in themes of longing, loneliness, trust, and perseverance, all set to a slow, heartfelt melody. I’ll focus on the emotional highs and lows, using storytelling to convey the struggles and hope of staying connected across distance. Let me know if you’d like to include specific imagery or lyrics that reflect your vision. Together, we can create a heartfelt piece that resonates with the bittersweet nature of long-distance love."
+   },
+   "HuggingFaceH4/ultrachat_200k@8049631c405ae6576f93f445c6b8166f76f5505a:train_sft:250:6dcffb0e0453cba1": {
+    "MMIRAGE": "You asked for a large head of cauliflower. Here's a helpful response:\n\nYou're looking for a large head of cauliflower. This vegetable is typically found in grocery stores and markets, and it's a common ingredient in many recipes. A large head of cauliflower can be used in a variety of dishes, such as roasted cauliflower, cauliflower rice, or as a base for salads. If you're looking to purchase one, make sure to check the size and quality when shopping. Let me know if you need more details or help with a recipe!",
+    "Direct SGLang": "You asked for a large head of cauliflower. Here's a helpful response:\n\nYou're looking for a large head of cauliflower. This vegetable is typically found in grocery stores and markets, and it's a common ingredient in many recipes. A large head of cauliflower can be used in a variety of dishes, such as roasted cauliflower, cauliflower rice, or as a base for salads. If you're looking to purchase one, make sure to check the size and quality when shopping. Let me know if you need more details or help with a recipe!",
+    "DataTrove": "You asked for a description of a large head of cauliflower. A large head of cauliflower is a dense, white flower-like head that grows from the base of the plant. It is typically firm and crisp, with a mild, slightly sweet flavor. This vegetable is commonly used in a variety of dishes, including roasted, steamed, or mashed preparations. It is a nutritious food source, rich in vitamins and fiber.",
+    "NeMo Curator": "You asked for a large head of cauliflower. Here's a helpful response:\n\nYou're looking for a large head of cauliflower. Make sure to check the grocery store's produce section for a head that's firm and has a solid, unblemished exterior. A large head should be heavy for its size and have a green outer layer with some florets still attached. Look for one that's fresh and not wilted. This will ensure you get a high-quality cauliflower that's ready to use in your recipe or meal."
+   }
+  },
+  "CNN/DM summary (Setup 4)": {
+   "cnn_dailymail@3.0.0@96df5e686bee6baa90b8bee7c28b81fa3fa6223d:train:2124:e840c73da63e0798": {
+    "MMIRAGE": "A mentally ill woman, Chantelle Blake, suffocated her four-year-old daughter Kaiya out of a belief that her neighbors were persecuting her, a court was told. Blake, who pleaded guilty to manslaughter on the grounds of diminished responsibility, was found to be suffering from paranoid schizophrenia. The court heard that Blake believed she was protecting her daughter from harm, and the judge acknowledged her actions were driven by her delusional beliefs, though he emphasized the tragic nature of the incident.",
+    "DataTrove": "A mentally ill woman, Chantelle Blake, suffocated her four-year-old daughter Kaiya out of a belief that her neighbors were persecuting her, a court was told. Blake, who pleaded guilty to manslaughter on the grounds of diminished responsibility, was found to be suffering from paranoid schizophrenia. The court heard that Blake believed she was protecting her daughter from harm, and the judge acknowledged her actions were driven by her delusional beliefs, though he emphasized the tragic nature of the incident.",
+    "NeMo Curator": "A mentally ill woman, Chantelle Blake, suffocated her four-year-old daughter Kaiya out of a belief that her neighbors were persecuting her, a court was told. Blake, who pleaded guilty to manslaughter on the grounds of diminished responsibility, was found to be suffering from paranoid schizophrenia. The court heard that Blake believed she was protecting her daughter from harm, and the judge acknowledged her actions were driven by her delusional beliefs, though he emphasized the tragic nature of the incident."
+   },
+   "cnn_dailymail@3.0.0@96df5e686bee6baa90b8bee7c28b81fa3fa6223d:train:7484:ed2b41a1d3fd6766": {
+    "MMIRAGE": "U.S. President Barack Obama praised the achievements of the Nuclear Security Summit, highlighting countries' agreements to remove and degrade highly enriched uranium, including Belgium and Italy. He emphasized that the summit has led to tangible actions, such as a U.S.-Japan nuclear material disposal deal and increased security measures. Obama stressed the need for continued efforts to secure nuclear materials globally, citing past successes like Ukraine's 2010 agreement to remove enriched uranium.",
+    "DataTrove": "U.S. President Barack Obama praised the achievements of the Nuclear Security Summit, highlighting countries' agreements to remove and degrade highly enriched uranium, including Belgium and Italy. He emphasized that the summit has led to tangible actions, such as a U.S.-Japan nuclear material disposal deal and increased security measures. Obama stressed the need for continued efforts to secure nuclear materials globally, citing past successes like Ukraine's 2010 agreement to remove enriched uranium.",
+    "NeMo Curator": "U.S. President Barack Obama praised the achievements of the Nuclear Security Summit, highlighting countries' agreements to remove and degrade highly enriched uranium, including Belgium and Italy. He emphasized that the summit has led to tangible actions, such as a U.S.-Japan nuclear material disposal deal and increased security measures. Obama stressed the need for continued efforts to secure nuclear materials globally, citing past successes like Ukraine's 2010 agreement to remove enriched uranium."
+   },
+   "cnn_dailymail@3.0.0@96df5e686bee6baa90b8bee7c28b81fa3fa6223d:train:4021:42e662ef6488e630": {
+    "MMIRAGE": "Police have released security camera footage of a professional thief who robbed Theresa Roemer of nearly $1 million in jewelry, bags, and valuables from her luxurious 'she cave' in just 90 minutes. The intruder, wearing a white hooded suit and gloves, forced entry through a bathroom window and took four trips to remove the stolen goods, which included high-value items like Rolex and Chanel watches. Roemer admitted she failed to secure her home properly, citing the short time she was away, and now plans to install additional security measures after the heist.",
+    "DataTrove": "Police have released security camera footage of a professional thief who robbed Theresa Roemer of nearly $1 million in jewelry, bags, and valuables from her luxurious 'she cave' in just 90 minutes. The intruder, wearing a white hooded suit and gloves, forced entry through a bathroom window and took four trips to remove the stolen goods, which included high-value items like Rolex and Chanel watches. Roemer admitted she failed to secure her home properly, citing the short time she was away, and now plans to install additional security measures after the heist.",
+    "NeMo Curator": "Police have released security camera footage of a professional thief who robbed Theresa Roemer of nearly $1 million in jewelry, bags, and valuables from her luxurious 'she cave' in just 90 minutes. The intruder, wearing a white hooded suit and gloves, forced entry through a bathroom window and took four trips to remove the stolen goods, which included high-value items like Rolex and Chanel watches. Roemer admitted she failed to secure her home properly, citing the short time she was away, and now plans to install additional security measures after the heist."
+   }
+  },
+  "MedTrinity VLM (Setup 4)": {
+   "7d5f7bfd-1b5c-11ef-be47-000066532ca8": {
+    "MMIRAGE": "<withheld: MedTrinity-derived output>",
+    "Direct SGLang": "<withheld: MedTrinity-derived output>",
+    "DataTrove": "<withheld: MedTrinity-derived output>",
+    "NeMo Curator": "<withheld: MedTrinity-derived output>"
+   },
+   "8033ddbb-1b5c-11ef-9eac-000066532cad": {
+    "MMIRAGE": "<withheld: MedTrinity-derived output>",
+    "Direct SGLang": "<withheld: MedTrinity-derived output>",
+    "DataTrove": "<withheld: MedTrinity-derived output>",
+    "NeMo Curator": "<withheld: MedTrinity-derived output>"
+   },
+   "7d71aaec-1b5c-11ef-8889-000066532ca8": {
+    "MMIRAGE": "<withheld: MedTrinity-derived output>",
+    "Direct SGLang": "<withheld: MedTrinity-derived output>",
+    "DataTrove": "<withheld: MedTrinity-derived output>",
+    "NeMo Curator": "<withheld: MedTrinity-derived output>"
+   }
+  }
+ }
+}
