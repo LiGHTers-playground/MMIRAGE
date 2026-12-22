@@ -37,7 +37,9 @@ def main() -> None:
 
     gpu_counts = [int(row["gpu_count"]) for row in rows]
     throughput = [as_float(row["aggregate_output_tok_s_mean"]) for row in rows]
-    throughput_std = [as_float(row["aggregate_output_tok_s_std"]) or 0.0 for row in rows]
+    throughput_std = [
+        as_float(row["aggregate_output_tok_s_std"]) or 0.0 for row in rows
+    ]
     efficiency = [as_float(row["parallel_efficiency"]) for row in rows]
 
     plt.figure(figsize=(5.2, 3.4))

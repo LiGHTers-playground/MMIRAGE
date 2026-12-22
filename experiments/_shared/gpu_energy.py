@@ -26,7 +26,12 @@ TRACE_FILE = "gpu_power_trace.csv"
 
 
 class GpuEnergyMeter:
-    def __init__(self, gpu_indices: List[int], out_dir: Optional[Path] = None, interval: float = 0.5) -> None:
+    def __init__(
+        self,
+        gpu_indices: List[int],
+        out_dir: Optional[Path] = None,
+        interval: float = 0.5,
+    ) -> None:
         self.gpu_indices = [int(i) for i in gpu_indices]
         self.out_dir = Path(out_dir) if out_dir is not None else None
         self.interval = interval
@@ -63,7 +68,9 @@ class GpuEnergyMeter:
         self._nvml = pynvml
         pynvml.nvmlInit()
         self._handles = [pynvml.nvmlDeviceGetHandleByIndex(i) for i in self.gpu_indices]
-        self._start_energy = [pynvml.nvmlDeviceGetTotalEnergyConsumption(h) for h in self._handles]
+        self._start_energy = [
+            pynvml.nvmlDeviceGetTotalEnergyConsumption(h) for h in self._handles
+        ]
         self._t0 = time.time()
         self._sample(pynvml)
         self._thread = threading.Thread(target=self._loop, args=(pynvml,), daemon=True)
@@ -76,19 +83,25 @@ class GpuEnergyMeter:
         self._thread.join()
         self._sample(nvml)
         t1 = time.time()
-        end_energy = [nvml.nvmlDeviceGetTotalEnergyConsumption(h) for h in self._handles]
+        end_energy = [
+            nvml.nvmlDeviceGetTotalEnergyConsumption(h) for h in self._handles
+        ]
         per_gpu = []
-        for idx, handle, e0, e1 in zip(self.gpu_indices, self._handles, self._start_energy, end_energy):
+        for idx, handle, e0, e1 in zip(
+            self.gpu_indices, self._handles, self._start_energy, end_energy
+        ):
             trace = [s for s in self.samples if s["gpu"] == idx]
             trapz = sum(
-                (b["timestamp"] - a["timestamp"]) * (a["power_w"] + b["power_w"]) / 2 for a, b in zip(trace, trace[1:])
+                (b["timestamp"] - a["timestamp"]) * (a["power_w"] + b["power_w"]) / 2
+                for a, b in zip(trace, trace[1:])
             )
             name = nvml.nvmlDeviceGetName(handle)
             per_gpu.append(
                 {
                     "gpu": idx,
                     "name": name.decode() if isinstance(name, bytes) else name,
-                    "power_limit_w": nvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0,
+                    "power_limit_w": nvml.nvmlDeviceGetEnforcedPowerLimit(handle)
+                    / 1000.0,
                     "energy_j": (e1 - e0) / 1000.0,
                     "trapezoid_energy_j": trapz,
                     "samples": len(trace),
@@ -110,20 +123,35 @@ class GpuEnergyMeter:
         }
         if self.out_dir is not None:
             self.out_dir.mkdir(parents=True, exist_ok=True)
-            (self.out_dir / ENERGY_FILE).write_text(json.dumps(self.summary, indent=2) + "\n", encoding="utf-8")
-            with (self.out_dir / TRACE_FILE).open("w", newline="", encoding="utf-8") as handle:
-                fields = ["timestamp", "gpu", "power_w", "energy_mj", "gpu_util_pct", "mem_used_mib"]
+            (self.out_dir / ENERGY_FILE).write_text(
+                json.dumps(self.summary, indent=2) + "\n", encoding="utf-8"
+            )
+            with (self.out_dir / TRACE_FILE).open(
+                "w", newline="", encoding="utf-8"
+            ) as handle:
+                fields = [
+                    "timestamp",
+                    "gpu",
+                    "power_w",
+                    "energy_mj",
+                    "gpu_util_pct",
+                    "mem_used_mib",
+                ]
                 writer = csv.DictWriter(handle, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(self.samples)
 
 
-def energy_columns(run_dir: Path, gpu_count: int, wall_seconds: float, rows: int, output_tokens: int) -> Dict[str, Any]:
+def energy_columns(
+    run_dir: Path, gpu_count: int, wall_seconds: float, rows: int, output_tokens: int
+) -> Dict[str, Any]:
     """Resource and energy columns for one repetition's summary row."""
     gpu_seconds = gpu_count * wall_seconds
     cols: Dict[str, Any] = {
         "gpu_seconds": round(gpu_seconds, 3),
-        "gpu_seconds_per_1k_rows": round(1000 * gpu_seconds / rows, 3) if rows else None,
+        "gpu_seconds_per_1k_rows": round(1000 * gpu_seconds / rows, 3)
+        if rows
+        else None,
     }
     path = Path(run_dir) / ENERGY_FILE
     if not path.exists():
@@ -133,9 +161,13 @@ def energy_columns(run_dir: Path, gpu_count: int, wall_seconds: float, rows: int
     cols.update(
         {
             "gpu_energy_wh": round(wh, 4),
-            "mean_gpu_power_w": round(energy["mean_power_w"], 2) if energy.get("mean_power_w") else None,
+            "mean_gpu_power_w": round(energy["mean_power_w"], 2)
+            if energy.get("mean_power_w")
+            else None,
             "gpu_energy_wh_per_1k_rows": round(1000 * wh / rows, 4) if rows else None,
-            "gpu_energy_wh_per_mtok": round(1e6 * wh / output_tokens, 4) if output_tokens else None,
+            "gpu_energy_wh_per_mtok": round(1e6 * wh / output_tokens, 4)
+            if output_tokens
+            else None,
             "rows_per_wh": round(rows / wh, 3) if wh > 0 else None,
             "edp_wh_s": round(wh * wall_seconds, 3),
         }

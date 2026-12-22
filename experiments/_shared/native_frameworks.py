@@ -13,11 +13,11 @@ with the framework's ``OpenAIClient`` against a locally spawned vLLM server.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import shutil
 import signal
-import concurrent.futures
 import socket
 import subprocess
 import sys
@@ -85,7 +85,10 @@ CHAT_TEMPLATE_KWARGS = {"enable_thinking": False}
 def chat_prompt(tokenizer: Any, text: str) -> str:
     """The user message ``text`` rendered with the model's chat template, thinking off."""
     return tokenizer.apply_chat_template(
-        [{"role": "user", "content": text}], tokenize=False, add_generation_prompt=True, **CHAT_TEMPLATE_KWARGS
+        [{"role": "user", "content": text}],
+        tokenize=False,
+        add_generation_prompt=True,
+        **CHAT_TEMPLATE_KWARGS,
     )
 
 
@@ -97,7 +100,9 @@ def build_prompt(prompt_text: str, prompt_style: str = "rewrite") -> str:
     return REWRITE_PROMPT_TEMPLATE.format(prompt_text=prompt_text)
 
 
-def _ordered_contract_rows(rows: list[dict[str, Any]], answers: dict[str, str], id_field: str = "stable_id") -> list[dict[str, Any]]:
+def _ordered_contract_rows(
+    rows: list[dict[str, Any]], answers: dict[str, str], id_field: str = "stable_id"
+) -> list[dict[str, Any]]:
     """Emit contract rows in input order; the id column is ``id_field``."""
     return [
         {
@@ -111,7 +116,13 @@ def _ordered_contract_rows(rows: list[dict[str, Any]], answers: dict[str, str], 
     ]
 
 
-def _runner_stats(rows: list[dict[str, Any]], input_tokens: int, output_tokens: int, model_load_seconds: float, runtime_seconds: float) -> dict[str, Any]:
+def _runner_stats(
+    rows: list[dict[str, Any]],
+    input_tokens: int,
+    output_tokens: int,
+    model_load_seconds: float,
+    runtime_seconds: float,
+) -> dict[str, Any]:
     """Build the MMIRAGE-compatible shard status ``stats`` dict."""
     return {
         "rows_processed": len(rows),
@@ -119,7 +130,9 @@ def _runner_stats(rows: list[dict[str, Any]], input_tokens: int, output_tokens: 
         "output_tokens": output_tokens,
         "model_load_seconds": round(model_load_seconds, 6),
         "runtime_seconds": round(runtime_seconds, 6),
-        "inference_runtime_seconds": round(max(0.0, runtime_seconds - model_load_seconds), 6),
+        "inference_runtime_seconds": round(
+            max(0.0, runtime_seconds - model_load_seconds), 6
+        ),
         "gpu_util_mean": None,
         "gpu_util_samples": 0,
     }
@@ -151,7 +164,10 @@ def run_raw_sglang(
     from sglang import Engine
 
     tokenizer = _tokenizer(model)
-    prompts = [chat_prompt(tokenizer, build_prompt(row["prompt_text"], prompt_style)) for row in rows]
+    prompts = [
+        chat_prompt(tokenizer, build_prompt(row["prompt_text"], prompt_style))
+        for row in rows
+    ]
     started = time.perf_counter()
     engine = Engine(
         model_path=model,
@@ -164,8 +180,17 @@ def run_raw_sglang(
     answers: dict[str, str] = {}
     output_tokens = 0
     infer_started = time.perf_counter()
-    for chunk, chunk_prompts in zip(_chunked(rows, max(1, concurrency)), _chunked(prompts, max(1, concurrency))):
-        outs = engine.generate(chunk_prompts, {"temperature": temperature, "max_new_tokens": max_new_tokens, "top_p": 1.0})
+    for chunk, chunk_prompts in zip(
+        _chunked(rows, max(1, concurrency)), _chunked(prompts, max(1, concurrency))
+    ):
+        outs = engine.generate(
+            chunk_prompts,
+            {
+                "temperature": temperature,
+                "max_new_tokens": max_new_tokens,
+                "top_p": 1.0,
+            },
+        )
         for row, out in zip(chunk, outs):
             text = out.text if hasattr(out, "text") else out["text"]
             meta = out.meta_info if hasattr(out, "meta_info") else out["meta_info"]
@@ -178,7 +203,13 @@ def run_raw_sglang(
     engine.shutdown()
     output_rows = _ordered_contract_rows(rows, answers, id_field=id_field)
     input_tokens = sum(len(tokenizer.encode(prompt)) for prompt in prompts)
-    stats = _runner_stats(rows, input_tokens, output_tokens, model_load_seconds, inference_runtime + model_load_seconds)
+    stats = _runner_stats(
+        rows,
+        input_tokens,
+        output_tokens,
+        model_load_seconds,
+        inference_runtime + model_load_seconds,
+    )
     _write_output(output_path, output_rows)
     return stats
 
@@ -189,7 +220,9 @@ def _pick_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _spawn_vllm_server(model: str, port: int, max_model_len: int, log_path: Optional[Path]) -> subprocess.Popen:
+def _spawn_vllm_server(
+    model: str, port: int, max_model_len: int, log_path: Optional[Path]
+) -> subprocess.Popen:
     """Launch ``vllm serve`` (vLLM 0.23-compatible flags) in its own process group.
 
     Returns the Popen handle; the caller must terminate it. The child inherits
@@ -213,9 +246,17 @@ def _spawn_vllm_server(model: str, port: int, max_model_len: int, log_path: Opti
     env.setdefault("TRANSFORMERS_NO_TF", "1")
     if log_path is not None:
         log_fh = open(log_path, "a", encoding="utf-8")
-        proc = subprocess.Popen(cmd, stdout=log_fh, stderr=log_fh, env=env, start_new_session=True)
+        proc = subprocess.Popen(
+            cmd, stdout=log_fh, stderr=log_fh, env=env, start_new_session=True
+        )
     else:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            start_new_session=True,
+        )
     _install_server_cleanup_handler()
     _ACTIVE_SERVERS.append(proc)
     return proc
@@ -227,7 +268,9 @@ def _wait_for_http(url: str, proc: subprocess.Popen, timeout: float = 900.0) -> 
     last_error: Optional[str] = None
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            raise RuntimeError(f"vLLM server process exited early (code={proc.returncode}); last_error={last_error}")
+            raise RuntimeError(
+                f"vLLM server process exited early (code={proc.returncode}); last_error={last_error}"
+            )
         try:
             with urllib.request.urlopen(url, timeout=5) as resp:
                 if resp.status == 200:
@@ -235,7 +278,9 @@ def _wait_for_http(url: str, proc: subprocess.Popen, timeout: float = 900.0) -> 
         except OSError as exc:
             last_error = repr(exc)
         time.sleep(2.0)
-    raise TimeoutError(f"vLLM server did not become ready within {timeout}s; last_error={last_error}")
+    raise TimeoutError(
+        f"vLLM server did not become ready within {timeout}s; last_error={last_error}"
+    )
 
 
 def _terminate_server(proc: subprocess.Popen) -> None:
@@ -282,15 +327,25 @@ def run_datatrove(
     from datatrove.pipeline.writers.jsonl import JsonlWriter
 
     prompts = [build_prompt(row["prompt_text"], prompt_style) for row in rows]
-    documents = [Document(text=prompt, id=str(row[id_field]), metadata=dict(row)) for row, prompt in zip(rows, prompts)]
+    documents = [
+        Document(text=prompt, id=str(row[id_field]), metadata=dict(row))
+        for row, prompt in zip(rows, prompts)
+    ]
 
     shared: dict[str, str] = {}
 
-    async def rollout(document: Document, generate: Callable, answers: dict[str, str], **kwargs: Any):
-        payload = {"messages": [{"role": "user", "content": document.text}], "chat_template_kwargs": CHAT_TEMPLATE_KWARGS}
+    async def rollout(
+        document: Document, generate: Callable, answers: dict[str, str], **kwargs: Any
+    ):
+        payload = {
+            "messages": [{"role": "user", "content": document.text}],
+            "chat_template_kwargs": CHAT_TEMPLATE_KWARGS,
+        }
         result = await generate(payload)
         answers[document.id] = result.text
-        return InferenceResult(text=result.text, finish_reason=result.finish_reason, usage=result.usage)
+        return InferenceResult(
+            text=result.text, finish_reason=result.finish_reason, usage=result.usage
+        )
 
     tokenizer = _tokenizer(model)
     input_tokens = sum(len(tokenizer.encode(prompt)) for prompt in prompts)
@@ -311,7 +366,10 @@ def run_datatrove(
             use_chat=True,
             tp=1,
             max_concurrent_generations=max(1, concurrency),
-            default_generation_params={"temperature": temperature, "max_tokens": max_new_tokens},
+            default_generation_params={
+                "temperature": temperature,
+                "max_tokens": max_new_tokens,
+            },
         )
         runner = InferenceRunner(
             rollout_fn=rollout,
@@ -327,7 +385,9 @@ def run_datatrove(
         shutil.rmtree(writer_scratch, ignore_errors=True)
     output_rows = _ordered_contract_rows(rows, shared, id_field=id_field)
     output_tokens = sum(len(tokenizer.encode(answer)) for answer in shared.values())
-    stats = _runner_stats(rows, input_tokens, output_tokens, model_load_seconds, runtime)
+    stats = _runner_stats(
+        rows, input_tokens, output_tokens, model_load_seconds, runtime
+    )
     _write_output(output_path, output_rows)
     return stats
 
@@ -353,12 +413,17 @@ def run_ray_data_llm(
     for row in rows:
         items.append(
             {
-                "prompt": chat_prompt(tokenizer, build_prompt(row["prompt_text"], prompt_style)),
+                "prompt": chat_prompt(
+                    tokenizer, build_prompt(row["prompt_text"], prompt_style)
+                ),
                 id_field: row[id_field],
                 "source_index": row["source_index"],
                 "prompt_sha256": row.get("prompt_sha256"),
                 "prompt_text": row["prompt_text"],
-                "sampling_params": {"temperature": temperature, "max_tokens": max_new_tokens},
+                "sampling_params": {
+                    "temperature": temperature,
+                    "max_tokens": max_new_tokens,
+                },
             }
         )
     input_tokens = sum(len(tokenizer.encode(item["prompt"])) for item in items)
@@ -389,7 +454,9 @@ def run_ray_data_llm(
                 "answer": answer,
             }
         )
-        output_tokens += int(item.get("num_generated_tokens") or len(tokenizer.encode(answer)))
+        output_tokens += int(
+            item.get("num_generated_tokens") or len(tokenizer.encode(answer))
+        )
     output_rows.sort(key=lambda item: int(item["source_index"]))
     ray.shutdown()
     stats = _runner_stats(rows, input_tokens, output_tokens, 0.0, runtime)
@@ -434,7 +501,10 @@ def run_nemo_curator(
         def process(self, batch: DocumentBatch) -> DocumentBatch:
             df = batch.to_pandas().copy()
             rows = df.to_dict(orient="records")
-            prompts = [build_prompt(str(row.get("prompt_text", "")), prompt_style) for row in rows]
+            prompts = [
+                build_prompt(str(row.get("prompt_text", "")), prompt_style)
+                for row in rows
+            ]
             answers: list[str] = [""] * len(rows)
             generation_config = {
                 "temperature": temperature,
@@ -445,9 +515,13 @@ def run_nemo_curator(
                 "stream": False,
                 "top_p": 1.0,
                 "top_k": None,
-                "extra_kwargs": {"extra_body": {"chat_template_kwargs": CHAT_TEMPLATE_KWARGS}},
+                "extra_kwargs": {
+                    "extra_body": {"chat_template_kwargs": CHAT_TEMPLATE_KWARGS}
+                },
             }
-            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, concurrency)
+            ) as pool:
                 futures = {
                     i: pool.submit(
                         self.client.query_model,
@@ -461,13 +535,20 @@ def run_nemo_curator(
                     result = future.result()
                     answers[i] = result[0] if result else ""
             df["answer"] = answers
-            return DocumentBatch(dataset_name=batch.dataset_name, data=df, _metadata=batch._metadata, _stage_perf=batch._stage_perf)
+            return DocumentBatch(
+                dataset_name=batch.dataset_name,
+                data=df,
+                _metadata=batch._metadata,
+                _stage_perf=batch._stage_perf,
+            )
 
     port = _pick_free_port()
     base_url = f"http://127.0.0.1:{port}"
     started = time.perf_counter()
     server_log = log_path.with_name(log_path.stem + ".vllm.log") if log_path else None
-    server = _spawn_vllm_server(model, port=port, max_model_len=8192, log_path=server_log)
+    server = _spawn_vllm_server(
+        model, port=port, max_model_len=8192, log_path=server_log
+    )
     model_load_seconds = 0.0
     try:
         _wait_for_http(f"{base_url}/v1/models", server, timeout=900.0)
@@ -476,7 +557,10 @@ def run_nemo_curator(
             input_path = Path(scratch) / "shard.jsonl"
             output_dir = Path(scratch) / "output"
             _write_output(input_path, rows)
-            pipeline = Pipeline(name="native_rewrite_ultrachat", description="Native text rewrite via NeMo Curator")
+            pipeline = Pipeline(
+                name="native_rewrite_ultrachat",
+                description="Native text rewrite via NeMo Curator",
+            )
             pipeline.add_stage(JsonlReader(file_paths=str(input_path)))
             pipeline.add_stage(RewriteStage(base_url=f"{base_url}/v1"))
             pipeline.add_stage(JsonlWriter(path=str(output_dir)))
@@ -493,13 +577,22 @@ def run_nemo_curator(
                     for line in handle:
                         if line.strip():
                             result_rows.append(json.loads(line))
-            answers = {str(item.get(id_field)): item.get("answer", "") for item in result_rows}
+            answers = {
+                str(item.get(id_field)): item.get("answer", "") for item in result_rows
+            }
             output_rows = _ordered_contract_rows(rows, answers, id_field=id_field)
             runtime = time.perf_counter() - started
             tokenizer = _tokenizer(model)
-            input_tokens = sum(len(tokenizer.encode(build_prompt(row["prompt_text"], prompt_style))) for row in rows)
-            output_tokens = sum(len(tokenizer.encode(answer)) for answer in answers.values())
-            stats = _runner_stats(rows, input_tokens, output_tokens, model_load_seconds, runtime)
+            input_tokens = sum(
+                len(tokenizer.encode(build_prompt(row["prompt_text"], prompt_style)))
+                for row in rows
+            )
+            output_tokens = sum(
+                len(tokenizer.encode(answer)) for answer in answers.values()
+            )
+            stats = _runner_stats(
+                rows, input_tokens, output_tokens, model_load_seconds, runtime
+            )
             _write_output(output_path, output_rows)
             return stats
     finally:
@@ -539,19 +632,30 @@ def validate_contract(
     output_ids = [str(row[stable_id_field]) for row in output_rows]
     input_indexes = [int(row[source_index_field]) for row in input_rows]
     output_indexes = [int(row[source_index_field]) for row in output_rows]
-    input_shas = {str(row[stable_id_field]): row.get(prompt_sha256_field) for row in input_rows}
+    input_shas = {
+        str(row[stable_id_field]): row.get(prompt_sha256_field) for row in input_rows
+    }
 
     schema_valid = 0
     schema_invalid_rows: list[str] = []
     sha_mismatches: list[str] = []
     for output_row in output_rows:
-        missing = [field for field in required_fields if field not in output_row or output_row.get(field) in (None, "")]
+        missing = [
+            field
+            for field in required_fields
+            if field not in output_row or output_row.get(field) in (None, "")
+        ]
         if missing:
-            schema_invalid_rows.append(f"{output_row.get(stable_id_field)}:missing={missing}")
+            schema_invalid_rows.append(
+                f"{output_row.get(stable_id_field)}:missing={missing}"
+            )
         else:
             schema_valid += 1
         expected_sha = input_shas.get(str(output_row.get(stable_id_field)))
-        if expected_sha is not None and output_row.get(prompt_sha256_field) != expected_sha:
+        if (
+            expected_sha is not None
+            and output_row.get(prompt_sha256_field) != expected_sha
+        ):
             sha_mismatches.append(str(output_row.get(stable_id_field)))
 
     missing_ids = sorted(set(input_ids) - set(output_ids))

@@ -12,8 +12,8 @@ import argparse
 import json
 import os
 import subprocess
-import time
 import sys
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -47,7 +47,9 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 def _normalize_template(text: str) -> str:
     import re
 
-    return re.sub(r"\{\{\s*[a-zA-Z0-9_]+\s*\}\}|\{\s*[a-zA-Z0-9_]+\s*\}", "{}", text.strip())
+    return re.sub(
+        r"\{\{\s*[a-zA-Z0-9_]+\s*\}\}|\{\s*[a-zA-Z0-9_]+\s*\}", "{}", text.strip()
+    )
 
 
 def _recipe_prompt(path: Path) -> str:
@@ -58,19 +60,50 @@ def _recipe_prompt(path: Path) -> str:
 
 
 def verify_templates(stages: Iterable[str]) -> None:
-    from experiments._shared import native_frameworks
-    from experiments._shared import vlm_runners
+    from experiments._shared import native_frameworks, vlm_runners
 
     selected = set(stages)
     checks: list[tuple[str, bool]] = []
     if selected & {"scaling", "recovery"}:
         rewrite = _normalize_template(native_frameworks.REWRITE_PROMPT_TEMPLATE)
-        checks.append(("scaling recipe == native rewrite template", _normalize_template(_recipe_prompt(SCALING / "configs" / "semantic_recipe.yaml")) == rewrite))
-        checks.append(("recovery recipe == native rewrite template", _normalize_template(_recipe_prompt(RECOVERY / "configs" / "mmirage_recovery.yaml")) == rewrite))
+        checks.append(
+            (
+                "scaling recipe == native rewrite template",
+                _normalize_template(
+                    _recipe_prompt(SCALING / "configs" / "semantic_recipe.yaml")
+                )
+                == rewrite,
+            )
+        )
+        checks.append(
+            (
+                "recovery recipe == native rewrite template",
+                _normalize_template(
+                    _recipe_prompt(RECOVERY / "configs" / "mmirage_recovery.yaml")
+                )
+                == rewrite,
+            )
+        )
     if "text" in selected:
-        checks.append(("text recipe == native summarize template", _normalize_template(_recipe_prompt(TEXT / "configs" / "semantic_recipe.yaml")) == _normalize_template(native_frameworks.SUMMARIZE_PROMPT_TEMPLATE)))
+        checks.append(
+            (
+                "text recipe == native summarize template",
+                _normalize_template(
+                    _recipe_prompt(TEXT / "configs" / "semantic_recipe.yaml")
+                )
+                == _normalize_template(native_frameworks.SUMMARIZE_PROMPT_TEMPLATE),
+            )
+        )
     if "vlm" in selected:
-        checks.append(("VLM recipe == native VLM template", _normalize_template(_recipe_prompt(VLM / "configs" / "mmirage_vlm.yaml")) == _normalize_template(vlm_runners.VLM_REFORMAT_TEMPLATE)))
+        checks.append(
+            (
+                "VLM recipe == native VLM template",
+                _normalize_template(
+                    _recipe_prompt(VLM / "configs" / "mmirage_vlm.yaml")
+                )
+                == _normalize_template(vlm_runners.VLM_REFORMAT_TEMPLATE),
+            )
+        )
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"template-check: {'PASS' if ok else 'FAIL'}  {name}")
@@ -87,11 +120,13 @@ def _python(env_name: str | None = None) -> str:
 
 
 def _native_python(framework: str) -> str:
-    return _python({
-        "datatrove": "MMIRAGE_DATATROVE_PYTHON",
-        "nemo_curator": "MMIRAGE_NEMO_CURATOR_PYTHON",
-        "ray_data_llm": "MMIRAGE_RAY_DATA_LLM_PYTHON",
-    }.get(framework))
+    return _python(
+        {
+            "datatrove": "MMIRAGE_DATATROVE_PYTHON",
+            "nemo_curator": "MMIRAGE_NEMO_CURATOR_PYTHON",
+            "ray_data_llm": "MMIRAGE_RAY_DATA_LLM_PYTHON",
+        }.get(framework)
+    )
 
 
 def _recovery_root() -> str:
@@ -117,7 +152,9 @@ def _with_warmup(command: list[str], warmup_root: Path) -> list[list[str]]:
     return [warm, command]
 
 
-def scaling_plan(hardware: str, repetitions: int, overwrite: bool) -> list[dict[str, Any]]:
+def scaling_plan(
+    hardware: str, repetitions: int, overwrite: bool
+) -> list[dict[str, Any]]:
     points = [1, 2, 4]
     hardware_dir = "h100" if hardware == "h100" else "a100"
     units: list[dict[str, Any]] = []
@@ -129,33 +166,61 @@ def scaling_plan(hardware: str, repetitions: int, overwrite: bool) -> list[dict[
                 command = [
                     sys.executable,
                     str(SCALING / "scripts" / "run.py"),
-                    "--execution-config", str(SCALING / "configs" / "execution.yaml"),
-                    "--semantic-recipe", str(SCALING / "configs" / "semantic_recipe.yaml"),
-                    "--workload-jsonl", str(SCALING / "workload" / "workload.jsonl"),
-                    "--output-root", str(output_root),
-                    "--gpu-count", str(gpu_count),
-                    "--visible-gpus", ",".join(gpus),
-                    "--repetitions", str(repetitions),
+                    "--execution-config",
+                    str(SCALING / "configs" / "execution.yaml"),
+                    "--semantic-recipe",
+                    str(SCALING / "configs" / "semantic_recipe.yaml"),
+                    "--workload-jsonl",
+                    str(SCALING / "workload" / "workload.jsonl"),
+                    "--output-root",
+                    str(output_root),
+                    "--gpu-count",
+                    str(gpu_count),
+                    "--visible-gpus",
+                    ",".join(gpus),
+                    "--repetitions",
+                    str(repetitions),
                 ]
             else:
                 command = [
                     _native_python(framework),
                     str(SCALING / "scripts" / f"run_{framework}_scaling.py"),
-                    "--workload-jsonl", str(SCALING / "workload" / "workload.jsonl"),
-                    "--output-root", str(output_root),
-                    "--gpu-count", str(gpu_count),
-                    "--visible-gpus", ",".join(gpus),
-                    "--repetitions", str(repetitions),
-                    "--model", MODEL,
-                    "--concurrency", "64",
-                    "--temperature", "0.0",
-                    "--max-new-tokens", "256",
-                    "--prompt-style", "rewrite",
+                    "--workload-jsonl",
+                    str(SCALING / "workload" / "workload.jsonl"),
+                    "--output-root",
+                    str(output_root),
+                    "--gpu-count",
+                    str(gpu_count),
+                    "--visible-gpus",
+                    ",".join(gpus),
+                    "--repetitions",
+                    str(repetitions),
+                    "--model",
+                    MODEL,
+                    "--concurrency",
+                    "64",
+                    "--temperature",
+                    "0.0",
+                    "--max-new-tokens",
+                    "256",
+                    "--prompt-style",
+                    "rewrite",
                 ]
             if overwrite:
                 command.append("--overwrite")
-            warmup_root = SCALING / "warmup" / hardware_dir / framework / f"gpu_{gpu_count}"
-            units.append({"stage": "scaling", "hardware": hardware, "framework": framework, "gpu_count": gpu_count, "physical_gpus": gpus, "commands": _with_warmup(command, warmup_root)})
+            warmup_root = (
+                SCALING / "warmup" / hardware_dir / framework / f"gpu_{gpu_count}"
+            )
+            units.append(
+                {
+                    "stage": "scaling",
+                    "hardware": hardware,
+                    "framework": framework,
+                    "gpu_count": gpu_count,
+                    "physical_gpus": gpus,
+                    "commands": _with_warmup(command, warmup_root),
+                }
+            )
     return units
 
 
@@ -169,10 +234,21 @@ def recovery_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
         commands: list[list[str]] = []
         for rep in range(1, 4):
             run_cmd = [
-                sys.executable, str(RECOVERY / "scripts" / "run_local.py"), "run-condition",
-                "--condition", condition, "--rep", str(rep), "--shared-root", shared,
-                "--max-active-shards", "4", "--gpu-ids", ",".join(gpus),
-                "--config", str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
+                sys.executable,
+                str(RECOVERY / "scripts" / "run_local.py"),
+                "run-condition",
+                "--condition",
+                condition,
+                "--rep",
+                str(rep),
+                "--shared-root",
+                shared,
+                "--max-active-shards",
+                "4",
+                "--gpu-ids",
+                ",".join(gpus),
+                "--config",
+                str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
             ]
             if condition != "baseline":
                 run_cmd += ["--kill-after-seconds", "30"]
@@ -180,114 +256,246 @@ def recovery_plan(overwrite: bool, repetitions: int) -> list[dict[str, Any]]:
                 run_cmd.append("--overwrite")
             commands.append(run_cmd)
             if condition != "baseline":
-                commands.append([
-                    sys.executable, str(RECOVERY / "scripts" / "run_local.py"), "retry",
-                    "--condition", condition, "--rep", str(rep), "--shared-root", shared,
-                    "--config", str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
-                ])
+                commands.append(
+                    [
+                        sys.executable,
+                        str(RECOVERY / "scripts" / "run_local.py"),
+                        "retry",
+                        "--condition",
+                        condition,
+                        "--rep",
+                        str(rep),
+                        "--shared-root",
+                        shared,
+                        "--config",
+                        str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
+                    ]
+                )
             rep_label = f"rep_{rep:02d}"
-            commands.append([
-                "mmirage", "merge-dir",
-                "--input-dir", f"{shared}/runs/{condition}/{rep_label}/output",
-                "--output-dir", f"{shared}/runs/{condition}/{rep_label}/merged",
-            ])
-        units.append({"stage": "recovery", "framework": "mmirage", "condition": condition, "gpu_count": 4, "physical_gpus": gpus, "commands": commands})
+            commands.append(
+                [
+                    "mmirage",
+                    "merge-dir",
+                    "--input-dir",
+                    f"{shared}/runs/{condition}/{rep_label}/output",
+                    "--output-dir",
+                    f"{shared}/runs/{condition}/{rep_label}/merged",
+                ]
+            )
+        units.append(
+            {
+                "stage": "recovery",
+                "framework": "mmirage",
+                "condition": condition,
+                "gpu_count": 4,
+                "physical_gpus": gpus,
+                "commands": commands,
+            }
+        )
 
     for framework in RECOVERY_FRAMEWORKS:
         for condition in RECOVERY_NATIVE_CONDITIONS:
             commands = []
             for rep in range(1, 4):
                 command = [
-                    _native_python(framework), str(RECOVERY / "scripts" / "run_native_recovery_publication.py"),
-                    "--framework", framework, "--condition", condition, "--rep", str(rep),
-                    "--shared-root", shared, "--gpu-ids", ",".join(gpus),
-                    "--max-active-shards", "4", "--model", MODEL,
-                    "--concurrency", "64", "--max-new-tokens", "256",
-                    "--kill-after-seconds", "30",
+                    _native_python(framework),
+                    str(RECOVERY / "scripts" / "run_native_recovery_publication.py"),
+                    "--framework",
+                    framework,
+                    "--condition",
+                    condition,
+                    "--rep",
+                    str(rep),
+                    "--shared-root",
+                    shared,
+                    "--gpu-ids",
+                    ",".join(gpus),
+                    "--max-active-shards",
+                    "4",
+                    "--model",
+                    MODEL,
+                    "--concurrency",
+                    "64",
+                    "--max-new-tokens",
+                    "256",
+                    "--kill-after-seconds",
+                    "30",
                 ]
                 if overwrite:
                     command.append("--overwrite")
                 commands.append(command)
-            units.append({"stage": "recovery", "framework": framework, "condition": condition, "gpu_count": 4, "physical_gpus": gpus, "commands": commands})
+            units.append(
+                {
+                    "stage": "recovery",
+                    "framework": framework,
+                    "condition": condition,
+                    "gpu_count": 4,
+                    "physical_gpus": gpus,
+                    "commands": commands,
+                }
+            )
     return units
 
 
-def text_plan(overwrite: bool, repetitions: int, hardware: str = "h100") -> list[dict[str, Any]]:
+def text_plan(
+    overwrite: bool, repetitions: int, hardware: str = "h100"
+) -> list[dict[str, Any]]:
     gpus = ["0", "1", "2", "3"]
     # H100 keeps the historical paths; the A100 run writes next to them.
     results = TEXT / ("results" if hardware == "h100" else f"results_{hardware}")
     warmup = TEXT / ("warmup" if hardware == "h100" else f"warmup_{hardware}")
     mm = [
-        sys.executable, str(SCALING / "scripts" / "run.py"),
-        "--execution-config", str(TEXT / "configs" / "execution_4gpu.yaml"),
-        "--visible-gpus", ",".join(gpus),
+        sys.executable,
+        str(SCALING / "scripts" / "run.py"),
+        "--execution-config",
+        str(TEXT / "configs" / "execution_4gpu.yaml"),
+        "--visible-gpus",
+        ",".join(gpus),
     ]
     if hardware != "h100":
         mm += ["--output-root", str(results)]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "text", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, warmup / "mmirage")}]
+    units = [
+        {
+            "stage": "text",
+            "framework": "mmirage",
+            "gpu_count": 4,
+            "physical_gpus": gpus,
+            "commands": _with_warmup(mm, warmup / "mmirage"),
+        }
+    ]
     for framework in ["datatrove", "nemo_curator"]:
         command = [
-            _native_python(framework), str(SCALING / "scripts" / f"run_{framework}_scaling.py"),
-            "--workload-jsonl", str(TEXT / "workload" / "workload.jsonl"),
-            "--output-root", str(results / "native_competitors" / framework),
-            "--gpu-count", "4", "--visible-gpus", ",".join(gpus),
-            "--repetitions", str(repetitions), "--model", MODEL,
-            "--prompt-style", "summarize", "--concurrency", "64",
-            "--temperature", "0.0", "--max-new-tokens", "128",
+            _native_python(framework),
+            str(SCALING / "scripts" / f"run_{framework}_scaling.py"),
+            "--workload-jsonl",
+            str(TEXT / "workload" / "workload.jsonl"),
+            "--output-root",
+            str(results / "native_competitors" / framework),
+            "--gpu-count",
+            "4",
+            "--visible-gpus",
+            ",".join(gpus),
+            "--repetitions",
+            str(repetitions),
+            "--model",
+            MODEL,
+            "--prompt-style",
+            "summarize",
+            "--concurrency",
+            "64",
+            "--temperature",
+            "0.0",
+            "--max-new-tokens",
+            "128",
         ]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "text", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, warmup / framework)})
+        units.append(
+            {
+                "stage": "text",
+                "framework": framework,
+                "gpu_count": 4,
+                "physical_gpus": gpus,
+                "commands": _with_warmup(command, warmup / framework),
+            }
+        )
     return units
 
 
-def vlm_plan(overwrite: bool, repetitions: int, hardware: str = "h100") -> list[dict[str, Any]]:
+def vlm_plan(
+    overwrite: bool, repetitions: int, hardware: str = "h100"
+) -> list[dict[str, Any]]:
     gpus = ["0", "1", "2", "3"]
     results = VLM / ("results" if hardware == "h100" else f"results_{hardware}")
     warmup = VLM / ("warmup" if hardware == "h100" else f"warmup_{hardware}")
     mm = [
-        sys.executable, str(VLM / "scripts" / "run_mmirage_vlm.py"),
-        "--execution-config", str(VLM / "configs" / "execution_4gpu.yaml"),
-        "--visible-gpus", ",".join(gpus),
+        sys.executable,
+        str(VLM / "scripts" / "run_mmirage_vlm.py"),
+        "--execution-config",
+        str(VLM / "configs" / "execution_4gpu.yaml"),
+        "--visible-gpus",
+        ",".join(gpus),
     ]
     if hardware != "h100":
         mm += ["--output-root", str(results)]
     if overwrite:
         mm.append("--overwrite")
-    units = [{"stage": "vlm", "framework": "mmirage", "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(mm, warmup / "mmirage")}]
+    units = [
+        {
+            "stage": "vlm",
+            "framework": "mmirage",
+            "gpu_count": 4,
+            "physical_gpus": gpus,
+            "commands": _with_warmup(mm, warmup / "mmirage"),
+        }
+    ]
     for framework in ["sglang", "datatrove", "nemo_curator"]:
         command = [
-            sys.executable, str(VLM / "scripts" / "run_native_vlm_competitor.py"),
-            "--framework", framework,
-            "--workload-jsonl", str(VLM / "workload" / "rows.jsonl"),
-            "--image-base-path", str(VLM / "workload"),
-            "--output-root", str(results / "native_competitors" / framework),
-            "--gpu-count", "4", "--visible-gpus", ",".join(gpus),
-            "--repetitions", str(repetitions), "--model", VLM_MODEL,
-            "--concurrency", "64", "--temperature", "0.0", "--top-p", "1.0",
-            "--max-new-tokens", "1024",
+            sys.executable,
+            str(VLM / "scripts" / "run_native_vlm_competitor.py"),
+            "--framework",
+            framework,
+            "--workload-jsonl",
+            str(VLM / "workload" / "rows.jsonl"),
+            "--image-base-path",
+            str(VLM / "workload"),
+            "--output-root",
+            str(results / "native_competitors" / framework),
+            "--gpu-count",
+            "4",
+            "--visible-gpus",
+            ",".join(gpus),
+            "--repetitions",
+            str(repetitions),
+            "--model",
+            VLM_MODEL,
+            "--concurrency",
+            "64",
+            "--temperature",
+            "0.0",
+            "--top-p",
+            "1.0",
+            "--max-new-tokens",
+            "1024",
         ]
         if framework in {"datatrove", "nemo_curator"}:
             command += ["--worker-python", _native_python(framework)]
         if overwrite:
             command.append("--overwrite")
-        units.append({"stage": "vlm", "framework": framework, "gpu_count": 4, "physical_gpus": gpus, "commands": _with_warmup(command, warmup / framework)})
+        units.append(
+            {
+                "stage": "vlm",
+                "framework": framework,
+                "gpu_count": 4,
+                "physical_gpus": gpus,
+                "commands": _with_warmup(command, warmup / framework),
+            }
+        )
     return units
 
 
 def extraction_plan(repetitions: int) -> list[dict[str, Any]]:
     reps = ",".join(str(i) for i in range(1, repetitions + 1))
     command = [
-        sys.executable, str(RECOVERY / "scripts" / "extract_results.py"),
-        "--shared-root", _recovery_root(), "--conditions", "baseline,fail_1,fail_4",
-        "--reps", reps, "--config", str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
+        sys.executable,
+        str(RECOVERY / "scripts" / "extract_results.py"),
+        "--shared-root",
+        _recovery_root(),
+        "--conditions",
+        "baseline,fail_1,fail_4",
+        "--reps",
+        reps,
+        "--config",
+        str(RECOVERY / "configs" / "mmirage_recovery.yaml"),
     ]
     return [{"stage": "recovery_extract", "framework": "all", "commands": [command]}]
 
 
-def build_plan(stage: str, hardware: str, repetitions: int, overwrite: bool) -> list[dict[str, Any]]:
+def build_plan(
+    stage: str, hardware: str, repetitions: int, overwrite: bool
+) -> list[dict[str, Any]]:
     if stage == "scaling":
         return scaling_plan(hardware, repetitions, overwrite)
     if stage == "recovery":
@@ -341,12 +549,18 @@ def execute(plan: list[dict[str, Any]], dry_run: bool, hardware: str = "h100") -
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=["scaling", "recovery", "recovery_extract", "text", "vlm"], required=True)
+    parser.add_argument(
+        "--stage",
+        choices=["scaling", "recovery", "recovery_extract", "text", "vlm"],
+        required=True,
+    )
     parser.add_argument("--hardware", choices=["h100", "a100"], default="h100")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--json", action="store_true", help="Print the machine-readable plan and exit.")
+    parser.add_argument(
+        "--json", action="store_true", help="Print the machine-readable plan and exit."
+    )
     args = parser.parse_args()
     if args.repetitions < 1:
         raise SystemExit("--repetitions must be >= 1")

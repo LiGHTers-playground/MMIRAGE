@@ -47,7 +47,9 @@ OUTPUT_CONTRACT = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", choices=sorted(FRAMEWORK_BACKENDS), required=True)
+    parser.add_argument(
+        "--framework", choices=sorted(FRAMEWORK_BACKENDS), required=True
+    )
     parser.add_argument("--workload-jsonl", required=True)
     parser.add_argument("--image-base-path", required=True)
     parser.add_argument("--output-root", required=True)
@@ -59,7 +61,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-p", type=float, default=1.0)
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--concurrency", type=int, default=64)
-    parser.add_argument("--worker-python", default=None, help="Python interpreter for shard workers (default: this interpreter).")
+    parser.add_argument(
+        "--worker-python",
+        default=None,
+        help="Python interpreter for shard workers (default: this interpreter).",
+    )
     parser.add_argument("--aggregate-only", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
@@ -77,7 +83,9 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def shard_ranges(total_rows: int, shards: int) -> list[dict[str, int]]:
@@ -85,7 +93,14 @@ def shard_ranges(total_rows: int, shards: int) -> list[dict[str, int]]:
     for shard_id in range(shards):
         start = (total_rows * shard_id) // shards
         end = (total_rows * (shard_id + 1)) // shards
-        ranges.append({"shard_id": shard_id, "start_row": start, "end_row": end, "rows": end - start})
+        ranges.append(
+            {
+                "shard_id": shard_id,
+                "start_row": start,
+                "end_row": end,
+                "rows": end - start,
+            }
+        )
     return ranges
 
 
@@ -106,7 +121,11 @@ def build_manifest(args: argparse.Namespace) -> dict[str, Any]:
         "image_base_path": str(Path(args.image_base_path).resolve()),
         "input_rows": rows,
         "model": args.model,
-        "decoding": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens},
+        "decoding": {
+            "temperature": args.temperature,
+            "top_p": args.top_p,
+            "max_new_tokens": args.max_new_tokens,
+        },
         "gpu_count": args.gpu_count,
         "visible_gpus": gpu_ids[: args.gpu_count],
         "repetitions": args.repetitions,
@@ -116,7 +135,9 @@ def build_manifest(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def write_rep_inputs(run_dir: Path, rows: list[dict[str, Any]], gpu_count: int) -> list[Path]:
+def write_rep_inputs(
+    run_dir: Path, rows: list[dict[str, Any]], gpu_count: int
+) -> list[Path]:
     paths = []
     for spec in shard_ranges(len(rows), gpu_count):
         input_path = run_dir / "state" / f"shard_{spec['shard_id']}" / "input.jsonl"
@@ -128,7 +149,9 @@ def write_rep_inputs(run_dir: Path, rows: list[dict[str, Any]], gpu_count: int) 
     return paths
 
 
-def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str]) -> dict[str, Any]:
+def launch_and_wait(
+    args: argparse.Namespace, run_dir: Path, gpu_ids: list[str]
+) -> dict[str, Any]:
     worker_python = args.worker_python or sys.executable
     logs_dir = run_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -178,7 +201,13 @@ def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str])
             stderr=subprocess.STDOUT,
         )
         processes.append(
-            {"process": process, "log_handle": log_handle, "log_path": log_path, "shard_id": shard_id, "gpu_id": gpu_id}
+            {
+                "process": process,
+                "log_handle": log_handle,
+                "log_path": log_path,
+                "shard_id": shard_id,
+                "gpu_id": gpu_id,
+            }
         )
 
     failures = []
@@ -186,7 +215,14 @@ def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str])
         for item in processes:
             returncode = item["process"].wait()
             if returncode != 0:
-                failures.append({"shard_id": item["shard_id"], "gpu_id": item["gpu_id"], "returncode": returncode, "log": str(item["log_path"])})
+                failures.append(
+                    {
+                        "shard_id": item["shard_id"],
+                        "gpu_id": item["gpu_id"],
+                        "returncode": returncode,
+                        "log": str(item["log_path"]),
+                    }
+                )
     except KeyboardInterrupt:
         for item in processes:
             if item["process"].poll() is None:
@@ -214,7 +250,9 @@ def merge_shard_outputs(run_dir: Path, gpu_count: int) -> list[dict[str, Any]]:
     return output_rows
 
 
-def validate_output(input_rows: list[dict[str, Any]], output_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def validate_output(
+    input_rows: list[dict[str, Any]], output_rows: list[dict[str, Any]]
+) -> dict[str, Any]:
     input_ids = [str(row["id"]) for row in input_rows]
     output_ids = [str(row.get("id")) for row in output_rows]
     input_indexes = [int(row["source_index"]) for row in input_rows]
@@ -259,7 +297,9 @@ def validate_output(input_rows: list[dict[str, Any]], output_rows: list[dict[str
 def environment_metadata(args: argparse.Namespace) -> dict[str, Any]:
     def command_output(command: list[str]) -> str | None:
         try:
-            result = subprocess.run(command, text=True, capture_output=True, timeout=30, check=False)
+            result = subprocess.run(
+                command, text=True, capture_output=True, timeout=30, check=False
+            )
             if result.returncode == 0:
                 return result.stdout.strip()
             return (result.stderr.strip() or result.stdout.strip()) or None
@@ -272,7 +312,11 @@ def environment_metadata(args: argparse.Namespace) -> dict[str, Any]:
         "native_mode": True,
         "framework": args.framework,
         "model": args.model,
-        "decoding": {"temperature": args.temperature, "top_p": args.top_p, "max_new_tokens": args.max_new_tokens},
+        "decoding": {
+            "temperature": args.temperature,
+            "top_p": args.top_p,
+            "max_new_tokens": args.max_new_tokens,
+        },
         "git_commit": command_output(["git", "rev-parse", "HEAD"]),
         "git_status_short": command_output(["git", "status", "--short"]),
         "python": sys.version.replace("\n", " "),
@@ -284,13 +328,17 @@ def run_repetitions(args: argparse.Namespace, output_root: Path) -> None:
 
     workload = Path(args.workload_jsonl)
     input_rows = read_jsonl(workload)
-    gpu_ids = [item.strip() for item in args.visible_gpus.split(",") if item.strip()][: args.gpu_count]
+    gpu_ids = [item.strip() for item in args.visible_gpus.split(",") if item.strip()][
+        : args.gpu_count
+    ]
 
     for repetition in range(1, args.repetitions + 1):
         run_dir = output_root / "runs" / f"gpu_{args.gpu_count}" / f"rep_{repetition}"
         if run_dir.exists() and any(run_dir.iterdir()):
             if not args.overwrite:
-                raise SystemExit(f"Run directory already exists: {run_dir} (pass --overwrite to replace it)")
+                raise SystemExit(
+                    f"Run directory already exists: {run_dir} (pass --overwrite to replace it)"
+                )
             shutil.rmtree(run_dir)
         write_rep_inputs(run_dir, input_rows, args.gpu_count)
         from experiments._shared.gpu_energy import GpuEnergyMeter
@@ -303,15 +351,23 @@ def run_repetitions(args: argparse.Namespace, output_root: Path) -> None:
                     f"[{args.framework}] shard {failure['shard_id']} on GPU {failure['gpu_id']} failed with rc={failure['returncode']}: {failure['log']}",
                     file=sys.stderr,
                 )
-            raise SystemExit(f"{len(result['failures'])} shard worker(s) failed for {args.framework} gpu={args.gpu_count} rep={repetition}")
+            raise SystemExit(
+                f"{len(result['failures'])} shard worker(s) failed for {args.framework} gpu={args.gpu_count} rep={repetition}"
+            )
 
         merged = merge_shard_outputs(run_dir, args.gpu_count)
         validation = validate_output(input_rows, merged)
         write_json(run_dir / "validation.json", validation)
-        aggregate_repetition(run_dir, args.gpu_count, repetition, result["wall_seconds"])
-        print(f"[{args.framework}] gpu={args.gpu_count} rep={repetition} wall={result['wall_seconds']:.2f}s rows={len(merged)} validation={'PASS' if validation['valid'] else 'FAIL'}")
+        aggregate_repetition(
+            run_dir, args.gpu_count, repetition, result["wall_seconds"]
+        )
+        print(
+            f"[{args.framework}] gpu={args.gpu_count} rep={repetition} wall={result['wall_seconds']:.2f}s rows={len(merged)} validation={'PASS' if validation['valid'] else 'FAIL'}"
+        )
         if not validation["valid"]:
-            raise SystemExit(f"Output contract validation failed for {args.framework} gpu={args.gpu_count} rep={repetition}: {json.dumps(validation['checks'])}")
+            raise SystemExit(
+                f"Output contract validation failed for {args.framework} gpu={args.gpu_count} rep={repetition}: {json.dumps(validation['checks'])}"
+            )
 
     write_all_outputs(output_root, environment_metadata(args))
 
@@ -321,8 +377,12 @@ def main() -> None:
     output_root = Path(args.output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     manifest = build_manifest(args)
-    manifest_path = output_root / f"{args.framework}_gpu{args.gpu_count}_native_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    manifest_path = (
+        output_root / f"{args.framework}_gpu{args.gpu_count}_native_manifest.json"
+    )
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(json.dumps(manifest, indent=2, sort_keys=True))
     if args.dry_run:
         return

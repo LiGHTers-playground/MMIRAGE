@@ -36,7 +36,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset-revision", default=None)
     parser.add_argument("--model-path", default=DEFAULT_MODEL)
     parser.add_argument("--model-revision", default=None)
-    parser.add_argument("--num-rows", type=int, default=default_size(EXPERIMENT_DIR, "num_rows", 1000))
+    parser.add_argument(
+        "--num-rows", type=int, default=default_size(EXPERIMENT_DIR, "num_rows", 1000)
+    )
     parser.add_argument("--warmup-rows", type=int, default=16)
     parser.add_argument("--start-index", type=int, default=0)
     return parser.parse_args()

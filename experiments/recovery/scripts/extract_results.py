@@ -28,8 +28,20 @@ from mmirage.runtime.stats import aggregate_bench_stats  # noqa: E402
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shared-root", default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT))
-    parser.add_argument("--config", default=str(DEFAULT_CONTAINER_REPO / "experiments" / "recovery" / "configs" / "mmirage_recovery.yaml"))
+    parser.add_argument(
+        "--shared-root",
+        default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT),
+    )
+    parser.add_argument(
+        "--config",
+        default=str(
+            DEFAULT_CONTAINER_REPO
+            / "experiments"
+            / "recovery"
+            / "configs"
+            / "mmirage_recovery.yaml"
+        ),
+    )
     parser.add_argument("--conditions", default="baseline,fail_1,fail_4")
     parser.add_argument("--reps", default="1")
     parser.add_argument("--output-dir", default=None)
@@ -58,7 +70,9 @@ def runtime_env(shared_root: str, condition: str, rep: int) -> Dict[str, str]:
     return {
         "MMIRAGE_RECOVERY_ROOT": shared_root,
         "MMIRAGE_RECOVERY_RUN_DIR": str(rd),
-        "MMIRAGE_RECOVERY_INPUT_JSONL": str(Path(shared_root) / "data" / "ultrachat_200k" / "subset.jsonl"),
+        "MMIRAGE_RECOVERY_INPUT_JSONL": str(
+            Path(shared_root) / "data" / "ultrachat_200k" / "subset.jsonl"
+        ),
         "MMIRAGE_RECOVERY_STATE_DIR": str(rd / "state"),
         "MMIRAGE_RECOVERY_OUTPUT_DIR": str(rd / "output"),
     }
@@ -122,7 +136,11 @@ def expected_ids(shared_root: str) -> List[str]:
 def load_merged_ids(rd: Path) -> Dict[str, Any]:
     merged_dir = rd / "merged"
     if not merged_dir.exists():
-        return {"final_row_count": None, "ids": [], "error": f"Missing merged dataset at {merged_dir}"}
+        return {
+            "final_row_count": None,
+            "ids": [],
+            "error": f"Missing merged dataset at {merged_dir}",
+        }
     try:
         ds = load_from_disk(str(merged_dir))
         ids = list(ds["stable_id"])
@@ -131,7 +149,9 @@ def load_merged_ids(rd: Path) -> Dict[str, Any]:
         return {"final_row_count": None, "ids": [], "error": str(exc)}
 
 
-def missing_duplicate_order(actual_ids: Sequence[str], expected: Sequence[str]) -> Dict[str, Any]:
+def missing_duplicate_order(
+    actual_ids: Sequence[str], expected: Sequence[str]
+) -> Dict[str, Any]:
     actual_set = set(actual_ids)
     expected_set = set(expected)
     seen = set()
@@ -190,7 +210,9 @@ def wasted_gpu_seconds(phases: Sequence[Dict[str, Any]]) -> float:
         for pod in phase.get("pods", []):
             name = pod.get("pod")
             if name in killed_pods:
-                total += float(pod.get("runtime_seconds") or elapsed_by_pod.get(name) or 0.0)
+                total += float(
+                    pod.get("runtime_seconds") or elapsed_by_pod.get(name) or 0.0
+                )
     return round(total, 3)
 
 
@@ -206,7 +228,14 @@ def retry_launched_shards(phases: Sequence[Dict[str, Any]]) -> List[int]:
     return sorted(shards)
 
 
-def summarize_run(shared_root: str, config: str, condition: str, rep: int, baseline_wall: Optional[float], expected: Sequence[str]) -> Dict[str, Any]:
+def summarize_run(
+    shared_root: str,
+    config: str,
+    condition: str,
+    rep: int,
+    baseline_wall: Optional[float],
+    expected: Sequence[str],
+) -> Dict[str, Any]:
     rd = run_dir(shared_root, condition, rep)
     env = runtime_env(shared_root, condition, rep)
     cfg = load_cfg(config, env)
@@ -220,15 +249,19 @@ def summarize_run(shared_root: str, config: str, condition: str, rep: int, basel
 
     phases = phase_summaries(rd)
     merged = load_merged_ids(rd)
-    integrity = missing_duplicate_order(merged["ids"], expected) if merged["ids"] else {
-        "missing_id_count": None,
-        "duplicate_id_count": None,
-        "unexpected_id_count": None,
-        "missing_ids_first20": [],
-        "duplicate_ids_first20": [],
-        "unexpected_ids_first20": [],
-        "order_matches_original_input": None,
-    }
+    integrity = (
+        missing_duplicate_order(merged["ids"], expected)
+        if merged["ids"]
+        else {
+            "missing_id_count": None,
+            "duplicate_id_count": None,
+            "unexpected_id_count": None,
+            "missing_ids_first20": [],
+            "duplicate_ids_first20": [],
+            "unexpected_ids_first20": [],
+            "order_matches_original_input": None,
+        }
+    )
     recomputed = retry_launched_shards(phases)
     per_shard = stats.get("per_shard", [])
     recomputed_rows = 0
@@ -244,8 +277,14 @@ def summarize_run(shared_root: str, config: str, condition: str, rep: int, basel
             recomputed_output_tokens += int(s.get("output_tokens") or 0)
     final_rows = merged.get("final_row_count")
     condition_wall = wall_seconds(phases)
-    initial_phase = next((phase for phase in phases if phase.get("phase") == "initial"), {})
-    initially_failed = initial_phase.get("mmirage_retryable_shards_after_phase") or initial_phase.get("failed_shards_requested") or []
+    initial_phase = next(
+        (phase for phase in phases if phase.get("phase") == "initial"), {}
+    )
+    initially_failed = (
+        initial_phase.get("mmirage_retryable_shards_after_phase")
+        or initial_phase.get("failed_shards_requested")
+        or []
+    )
     result = {
         "condition": condition,
         "rep": rep,
@@ -254,22 +293,33 @@ def summarize_run(shared_root: str, config: str, condition: str, rep: int, basel
         "initially_failed_shard_count": len(initially_failed),
         "shards_recomputed": recomputed,
         "shards_recomputed_count": len(recomputed),
-        "completed_shards_reused": cfg.loading_params.get_num_shards() - len(recomputed),
+        "completed_shards_reused": cfg.loading_params.get_num_shards()
+        - len(recomputed),
         "clean_baseline_wall_time_seconds": baseline_wall,
         "failure_plus_recovery_wall_time_seconds": condition_wall,
-        "gpu_energy_wh": round(sum(float(phase.get("gpu_energy_wh") or 0.0) for phase in phases), 5),
-        "additional_wall_time_seconds": round(condition_wall - baseline_wall, 3) if baseline_wall is not None else None,
+        "gpu_energy_wh": round(
+            sum(float(phase.get("gpu_energy_wh") or 0.0) for phase in phases), 5
+        ),
+        "additional_wall_time_seconds": round(condition_wall - baseline_wall, 3)
+        if baseline_wall is not None
+        else None,
         "gpu_seconds_spent": pod_gpu_seconds(phases),
         "estimated_gpu_seconds_wasted": wasted_gpu_seconds(phases),
         "rows_recomputed": recomputed_rows,
-        "output_tokens_recomputed_closest_available": recomputed_output_tokens if total_output_tokens else None,
+        "output_tokens_recomputed_closest_available": recomputed_output_tokens
+        if total_output_tokens
+        else None,
         "token_recomputation_note": "MMIRAGE status records final successful shard token counts, not token progress lost inside a killed pod. The recomputed token count is therefore the output tokens generated by successful retry shards, not exact token-level lost work before termination.",
-        "fraction_of_total_workload_recomputed": round(recomputed_rows / final_rows, 6) if final_rows else None,
+        "fraction_of_total_workload_recomputed": round(recomputed_rows / final_rows, 6)
+        if final_rows
+        else None,
         "final_row_count": final_rows,
         "missing_id_count": integrity["missing_id_count"],
         "duplicate_id_count": integrity["duplicate_id_count"],
         "unexpected_id_count": integrity["unexpected_id_count"],
-        "order_after_merge_matches_original_input_order": integrity["order_matches_original_input"],
+        "order_after_merge_matches_original_input_order": integrity[
+            "order_matches_original_input"
+        ],
         "completed_shard_outputs_unchanged_after_retry": completed_unchanged(rd),
         "mmirage_stats": stats,
         "merge_error": merged.get("error"),
@@ -282,7 +332,10 @@ def mean_std(values: Iterable[Any]) -> Dict[str, Optional[float]]:
     clean = [float(value) for value in values if value is not None]
     if not clean:
         return {"mean": None, "std": None}
-    return {"mean": round(statistics.mean(clean), 6), "std": round(statistics.stdev(clean), 6) if len(clean) > 1 else 0.0}
+    return {
+        "mean": round(statistics.mean(clean), 6),
+        "std": round(statistics.stdev(clean), 6) if len(clean) > 1 else 0.0,
+    }
 
 
 def write_csv(path: Path, rows: Sequence[Dict[str, Any]]) -> None:
@@ -330,7 +383,10 @@ def build_summary(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "fraction_of_total_workload_recomputed",
     ]
     return {
-        condition: {metric: mean_std(row.get(metric) for row in condition_rows) for metric in metrics}
+        condition: {
+            metric: mean_std(row.get(metric) for row in condition_rows)
+            for metric in metrics
+        }
         for condition, condition_rows in grouped.items()
     }
 
@@ -340,7 +396,9 @@ def main() -> None:
     require_container_terminal(args)
     conditions = parse_str_list(args.conditions)
     reps = parse_int_list(args.reps)
-    out_dir = Path(args.output_dir) if args.output_dir else Path(args.shared_root) / "results"
+    out_dir = (
+        Path(args.output_dir) if args.output_dir else Path(args.shared_root) / "results"
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     expected = expected_ids(args.shared_root)
 
@@ -357,7 +415,16 @@ def main() -> None:
             rd = run_dir(args.shared_root, condition, rep)
             if not rd.exists():
                 continue
-            rows.append(summarize_run(args.shared_root, args.config, condition, rep, baseline_wall, expected))
+            rows.append(
+                summarize_run(
+                    args.shared_root,
+                    args.config,
+                    condition,
+                    rep,
+                    baseline_wall,
+                    expected,
+                )
+            )
 
     payload = {
         "created_at": datetime.now().astimezone().isoformat(),
@@ -365,7 +432,9 @@ def main() -> None:
         "individual_runs": rows,
         "summary_mean_std": build_summary(rows),
     }
-    (out_dir / "recovery_results.json").write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    (out_dir / "recovery_results.json").write_text(
+        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
+    )
     write_csv(out_dir / "recovery_results.csv", rows)
     print(json.dumps(payload, indent=2, sort_keys=True))
 

@@ -403,7 +403,12 @@ def run_data_designer(
 ) -> tuple[float, Dict[str, Any]]:
     """NeMo Data Designer as a client of the same SGLang server (chat completions)."""
     command = raw_command(
-        args, prompts_jsonl, base_url, run_dir / "outputs.jsonl", run_dir / "summary.json", limit
+        args,
+        prompts_jsonl,
+        base_url,
+        run_dir / "outputs.jsonl",
+        run_dir / "summary.json",
+        limit,
     )
     command[:2] = [
         args.data_designer_python or sys.executable,
@@ -465,7 +470,9 @@ def native_worker_python(args: argparse.Namespace, framework: str) -> str:
         "datatrove": args.datatrove_python,
         "nemo_curator": args.nemo_curator_python,
     }[framework]
-    return flag or os.environ.get(f"MMIRAGE_{framework.upper()}_PYTHON") or sys.executable
+    return (
+        flag or os.environ.get(f"MMIRAGE_{framework.upper()}_PYTHON") or sys.executable
+    )
 
 
 def run_native(
@@ -493,7 +500,9 @@ def run_native(
                     {
                         "stable_id": str(row.get("source_index", row.get("stable_id"))),
                         "source_index": row.get("source_index"),
-                        "prompt_sha256": hashlib.sha256(prompt_text.encode("utf-8")).hexdigest(),
+                        "prompt_sha256": hashlib.sha256(
+                            prompt_text.encode("utf-8")
+                        ).hexdigest(),
                         "prompt_text": prompt_text,
                         "prompt": row.get("prompt"),
                     },
@@ -503,11 +512,7 @@ def run_native(
             )
 
     worker = (
-        PROJECT_ROOT
-        / "experiments"
-        / "scaling"
-        / "scripts"
-        / "native_shard_worker.py"
+        PROJECT_ROOT / "experiments" / "scaling" / "scripts" / "native_shard_worker.py"
     )
     command = [
         native_worker_python(args, framework),
@@ -694,9 +699,13 @@ def write_latex_table(path: Path, summary: Dict[str, Any]) -> None:
         )
     lines.extend(["\\bottomrule", "\\end{tabular}"])
     if summary.get("throughput_retention") is not None:
-        lines.append(f"% Throughput retention (MMIRAGE / raw SGLang): {summary['throughput_retention']}")
+        lines.append(
+            f"% Throughput retention (MMIRAGE / raw SGLang): {summary['throughput_retention']}"
+        )
     if summary.get("relative_orchestration_overhead") is not None:
-        lines.append(f"% Relative orchestration overhead: {summary['relative_orchestration_overhead']}")
+        lines.append(
+            f"% Relative orchestration overhead: {summary['relative_orchestration_overhead']}"
+        )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -740,11 +749,21 @@ def main() -> None:
     command = server_command(args)
     gpu_info = nvidia_metadata()
     gpu_label = "/".join(gpu_info.get("gpu_names") or ["unknown"])
-    selected_paths = [item.strip() for item in args.frameworks.split(",") if item.strip()]
-    valid_paths = {"raw_sglang", "mmirage_sglang", "data_designer", "datatrove", "nemo_curator"}
+    selected_paths = [
+        item.strip() for item in args.frameworks.split(",") if item.strip()
+    ]
+    valid_paths = {
+        "raw_sglang",
+        "mmirage_sglang",
+        "data_designer",
+        "datatrove",
+        "nemo_curator",
+    }
     unknown = sorted(set(selected_paths) - valid_paths)
     if unknown:
-        raise ValueError(f"Unknown --frameworks path(s): {unknown}; valid: {sorted(valid_paths)}")
+        raise ValueError(
+            f"Unknown --frameworks path(s): {unknown}; valid: {sorted(valid_paths)}"
+        )
     metadata = {
         "mmirage_commit": command_output(["git", "rev-parse", "HEAD"]),
         "sglang_version": command_output(
@@ -790,23 +809,31 @@ def main() -> None:
             run_dir = output_dir / f"rep_{rep}" / path_name
             run_dir.mkdir(parents=True, exist_ok=True)
             if path_name in ("datatrove", "nemo_curator"):
-                native_wall, native_metrics = run_native(args, path_name, prompts_jsonl, run_dir)
+                native_wall, native_metrics = run_native(
+                    args, path_name, prompts_jsonl, run_dir
+                )
                 full_wall = native_wall
                 row = {
                     "repetition": rep,
                     "path": path_name,
                     "output_tokens_per_second_per_gpu": round(
-                        native_metrics.get("output_tokens", 0) / (full_wall * args.gpu_count), 6
+                        native_metrics.get("output_tokens", 0)
+                        / (full_wall * args.gpu_count),
+                        6,
                     )
                     if full_wall > 0
                     else None,
-                    "rows_per_second": round(native_metrics.get("rows_processed", 0) / full_wall, 6)
+                    "rows_per_second": round(
+                        native_metrics.get("rows_processed", 0) / full_wall, 6
+                    )
                     if full_wall > 0
                     else None,
                     "total_output_tokens": native_metrics.get("output_tokens"),
                     "gpu_utilization_pct": native_metrics.get("gpu_utilization_pct"),
                     "model_loading_seconds": native_metrics.get("model_load_seconds"),
-                    "generation_wall_seconds": native_metrics.get("inference_runtime_seconds"),
+                    "generation_wall_seconds": native_metrics.get(
+                        "inference_runtime_seconds"
+                    ),
                     "full_end_to_end_wall_seconds": round(full_wall, 6),
                     "success_count": native_metrics.get("success_count"),
                     "server_command": f"native_shard_worker {path_name} (self-managed vLLM server)",
@@ -821,7 +848,9 @@ def main() -> None:
                     warmup_dir = run_dir / "warmup"
                     warmup_dir.mkdir(parents=True, exist_ok=True)
                     if path_name in ("raw_sglang", "data_designer"):
-                        runner = run_raw if path_name == "raw_sglang" else run_data_designer
+                        runner = (
+                            run_raw if path_name == "raw_sglang" else run_data_designer
+                        )
                         warmup_wall, _ = runner(
                             args, warmup_jsonl, base_url, warmup_dir, args.warmup_limit
                         )
@@ -861,7 +890,9 @@ def main() -> None:
                     }
                 else:
                     with meter:
-                        measured_wall = run_mmirage(args, prompts_jsonl, base_url, run_dir)
+                        measured_wall = run_mmirage(
+                            args, prompts_jsonl, base_url, run_dir
+                        )
                     row = {
                         "repetition": rep,
                         "path": path_name,
@@ -871,7 +902,9 @@ def main() -> None:
                             run_dir, startup_seconds + warmup_wall + measured_wall
                         ),
                     }
-                row["measured_wall_seconds"] = round(meter.summary["duration_seconds"], 6)
+                row["measured_wall_seconds"] = round(
+                    meter.summary["duration_seconds"], 6
+                )
                 row["gpu_energy_wh"] = round(meter.summary["energy_wh"], 5)
                 row["mean_gpu_power_w"] = round(meter.summary["mean_power_w"], 2)
                 rows.append(row)

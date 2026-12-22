@@ -52,14 +52,23 @@ DEFAULT_SEED = 20260813
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--shared-root", default=None, help="If set, also write recovery-compat files under data/ultrachat_200k/.")
+    parser.add_argument(
+        "--shared-root",
+        default=None,
+        help="If set, also write recovery-compat files under data/ultrachat_200k/.",
+    )
     parser.add_argument("--dataset", default=DEFAULT_DATASET)
     parser.add_argument("--split", default=DEFAULT_SPLIT)
     parser.add_argument("--dataset-revision", default=None)
     parser.add_argument("--model-path", default=DEFAULT_MODEL)
     parser.add_argument("--model-revision", default=None)
     parser.add_argument("--num-rows", type=int, default=DEFAULT_NUM_ROWS)
-    parser.add_argument("--recovery-rows", type=int, default=DEFAULT_RECOVERY_ROWS, help="Rows in the shared-root subset when --shared-root is set (independent of the scaling workload size).")
+    parser.add_argument(
+        "--recovery-rows",
+        type=int,
+        default=DEFAULT_RECOVERY_ROWS,
+        help="Rows in the shared-root subset when --shared-root is set (independent of the scaling workload size).",
+    )
     parser.add_argument("--warmup-rows", type=int, default=0)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--prompt-field", default="prompt")
@@ -69,11 +78,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def resolved_revision(repo_id: str, repo_type: str, revision: Optional[str]) -> Optional[str]:
+def resolved_revision(
+    repo_id: str, repo_type: str, revision: Optional[str]
+) -> Optional[str]:
     try:
         from huggingface_hub import HfApi
 
-        info = HfApi().repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+        info = HfApi().repo_info(
+            repo_id=repo_id, repo_type=repo_type, revision=revision
+        )
         return getattr(info, "sha", None)
     except Exception:
         return revision
@@ -96,7 +109,10 @@ def write_jsonl(path: Path, rows: Iterable[Dict[str, Any]]) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as handle:
         for row in rows:
-            line = json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8") + b"\n"
+            line = (
+                json.dumps(row, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                + b"\n"
+            )
             digest.update(line)
             handle.write(line)
     return digest.hexdigest()
@@ -159,7 +175,9 @@ def main() -> None:
         inspected += 1
         row_dict = dict(row)
         try:
-            prompt_text = normalize_prompt(extract_prompt(row_dict, args.prompt_field, args.messages_field))
+            prompt_text = normalize_prompt(
+                extract_prompt(row_dict, args.prompt_field, args.messages_field)
+            )
         except ValueError:
             continue
 
@@ -226,7 +244,9 @@ def main() -> None:
         "warmup_sha256": warmup_checksum,
         "no_prompt_duplication_policy": "Duplicate prompt hashes are skipped; rows are not duplicated to lengthen the benchmark.",
     }
-    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
+    (output_dir / "metadata.json").write_text(
+        json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8"
+    )
 
     recovery_manifest = None
     if args.shared_root:
@@ -236,7 +256,11 @@ def main() -> None:
         order_path = data_dir / "id_order.jsonl"
         subset_checksum = write_jsonl(subset_path, recovery_rows)
         order_rows = [
-            {"order_index": order_index, "stable_id": row["stable_id"], "source_index": row["source_index"]}
+            {
+                "order_index": order_index,
+                "stable_id": row["stable_id"],
+                "source_index": row["source_index"],
+            }
             for order_index, row in enumerate(recovery_rows)
         ]
         order_checksum = write_jsonl(order_path, order_rows)
@@ -257,9 +281,13 @@ def main() -> None:
             "id_order_jsonl": str(order_path),
             "id_order_sha256": order_checksum,
         }
-        (data_dir / "manifest.json").write_text(json.dumps(recovery_manifest, indent=2, sort_keys=True), encoding="utf-8")
+        (data_dir / "manifest.json").write_text(
+            json.dumps(recovery_manifest, indent=2, sort_keys=True), encoding="utf-8"
+        )
         metadata["recovery_manifest"] = str(data_dir / "manifest.json")
-        (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
+        (output_dir / "metadata.json").write_text(
+            json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8"
+        )
 
     print(json.dumps(metadata, indent=2, sort_keys=True))
 

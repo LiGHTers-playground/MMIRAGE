@@ -214,7 +214,9 @@ def client_comparison() -> Dict[str, Any]:
     The client order rotates by one position per repetition; differences are paired
     with the raw client of the same repetition.
     """
-    rows = read_csv(EXP / "sglang_overhead" / "results" / "a100_data_designer" / "raw_results.csv")
+    rows = read_csv(
+        EXP / "sglang_overhead" / "results" / "a100_data_designer" / "raw_results.csv"
+    )
     if not rows:
         return {}
     by_rep: Dict[str, Dict[str, Dict[str, str]]] = {}
@@ -292,7 +294,11 @@ def macros(data: Dict[str, Any]) -> List[str]:
         out.append(f"\\newcommand{{\\{name}}}{{{value}}}")
 
     cc = data.get("clients") or {}
-    for path, code in (("raw_sglang", "Raw"), ("mmirage_sglang", "MM"), ("data_designer", "DD")):
+    for path, code in (
+        ("raw_sglang", "Raw"),
+        ("mmirage_sglang", "MM"),
+        ("data_designer", "DD"),
+    ):
         if path not in cc:
             continue
         m = cc[path]
@@ -354,7 +360,10 @@ def macros(data: Dict[str, Any]) -> List[str]:
                 )
                 put(f"{tp}{tcode}{c}TokPerRow", fmt(m["tok_per_row"], 0, sd=False))
                 if c == "MM":
-                    put(f"{tp}{tcode}{c}InTokPerRow", fmt(m["in_tok_per_row"], 0, sd=False))
+                    put(
+                        f"{tp}{tcode}{c}InTokPerRow",
+                        fmt(m["in_tok_per_row"], 0, sd=False),
+                    )
         ov = data["overhead"].get(hw, {})
         for n, d in ov.items():
             if n == "fit":
@@ -406,7 +415,10 @@ def macros(data: Dict[str, Any]) -> List[str]:
     diag = data.get("vlm_diag")
     if diag:
         with_img = [r["prompt_tokens_with_image"] for r in diag["rows"]]
-        img = {r["prompt_tokens_with_image"] - r["prompt_tokens_text_only"] for r in diag["rows"]}
+        img = {
+            r["prompt_tokens_with_image"] - r["prompt_tokens_text_only"]
+            for r in diag["rows"]
+        }
         put("VLMDiagRows", str(len({r["id"] for r in diag["rows"]})))
         put("VLMDiagPromptTokMin", str(min(with_img)))
         put("VLMDiagPromptTokMax", str(max(with_img)))
@@ -559,7 +571,11 @@ def figures(data: Dict[str, Any], out_dir: Path) -> None:
     axes[0].legend(frameon=False, fontsize=8)
     # Below the axes, so it cannot cover curves or error bars.
     axes[1].legend(
-        frameon=False, fontsize=7.5, ncol=2, loc="upper center", bbox_to_anchor=(0.45, -0.3)
+        frameon=False,
+        fontsize=7.5,
+        ncol=2,
+        loc="upper center",
+        bbox_to_anchor=(0.45, -0.3),
     )
     fig.tight_layout()
     fig.savefig(out_dir / "fig_overhead.pdf", bbox_inches="tight")
@@ -582,7 +598,9 @@ def main() -> int:
         "overhead": {hw: overhead(hw) for hw in HW_PREFIX},
         "recovery": recovery(args.recovery_root),
         "clients": client_comparison(),
-        "vlm_diag": json.loads((EXP / "publication" / "checks" / "vlm_diag.json").read_text()),
+        "vlm_diag": json.loads(
+            (EXP / "publication" / "checks" / "vlm_diag.json").read_text()
+        ),
     }
     args.json.write_text(json.dumps(data, indent=2, default=str) + "\n")
     if args.macros:

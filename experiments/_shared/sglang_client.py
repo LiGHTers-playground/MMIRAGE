@@ -45,16 +45,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-p", type=float, default=None)
     parser.add_argument("--gpu-count", type=int, default=1)
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--path", default="raw_sglang", help="Label stored in the summary.")
+    parser.add_argument(
+        "--path", default="raw_sglang", help="Label stored in the summary."
+    )
     parser.add_argument(
         "--chat",
         action="store_true",
         help="Use /v1/chat/completions (single user message) instead of /v1/completions.",
     )
-    parser.add_argument("--text-field", default="prompt", help="Row field with the prompt text.")
-    parser.add_argument("--image-field", default=None, help="Optional row field with an image file path.")
-    parser.add_argument("--image-base-path", default=None, help="Directory for relative --image-field paths.")
-    parser.add_argument("--id-field", default="source_index", help="Row field copied to each output row.")
+    parser.add_argument(
+        "--text-field", default="prompt", help="Row field with the prompt text."
+    )
+    parser.add_argument(
+        "--image-field",
+        default=None,
+        help="Optional row field with an image file path.",
+    )
+    parser.add_argument(
+        "--image-base-path",
+        default=None,
+        help="Directory for relative --image-field paths.",
+    )
+    parser.add_argument(
+        "--id-field",
+        default="source_index",
+        help="Row field copied to each output row.",
+    )
     return parser.parse_args()
 
 
@@ -135,7 +151,9 @@ def main() -> None:
     if args.top_p is not None:
         request_params["top_p"] = args.top_p
 
-    def failure(index: int, row: Dict[str, Any], started: float, error: str) -> Dict[str, Any]:
+    def failure(
+        index: int, row: Dict[str, Any], started: float, error: str
+    ) -> Dict[str, Any]:
         return {
             "index": index,
             args.id_field: row.get(args.id_field),
@@ -151,9 +169,21 @@ def main() -> None:
         if args.chat:
             content: List[Any] = []
             if args.image_field:
-                content.append({"type": "image_url", "image_url": {"url": image_data_url(Path(str(row[args.image_field])), image_base)}})
+                content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": image_data_url(
+                                Path(str(row[args.image_field])), image_base
+                            )
+                        },
+                    }
+                )
             content.append({"type": "text", "text": str(row[args.text_field])})
-            return {**request_params, "messages": [{"role": "user", "content": content}]}
+            return {
+                **request_params,
+                "messages": [{"role": "user", "content": content}],
+            }
         return {**request_params, "prompt": str(row[args.text_field])}
 
     def run_one(index_and_row: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
@@ -210,8 +240,12 @@ def main() -> None:
         "success_count": success_count,
         "total_output_tokens": total_output_tokens,
         "generation_wall_seconds": round(wall_seconds, 6),
-        "rows_per_second": round(len(results) / wall_seconds, 6) if wall_seconds > 0 else None,
-        "output_tokens_per_second_per_gpu": round(total_output_tokens / (wall_seconds * args.gpu_count), 6)
+        "rows_per_second": round(len(results) / wall_seconds, 6)
+        if wall_seconds > 0
+        else None,
+        "output_tokens_per_second_per_gpu": round(
+            total_output_tokens / (wall_seconds * args.gpu_count), 6
+        )
         if wall_seconds > 0 and args.gpu_count > 0
         else None,
         "gpu_count": args.gpu_count,
@@ -222,7 +256,9 @@ def main() -> None:
             "top_p": args.top_p,
         },
     }
-    Path(args.summary_json).write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+    Path(args.summary_json).write_text(
+        json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
+    )
     print(json.dumps(summary, indent=2, sort_keys=True))
 
 

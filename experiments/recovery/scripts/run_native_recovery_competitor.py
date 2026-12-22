@@ -34,7 +34,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 EXPERIMENT_DIR = SCRIPT_DIR.parent
 REPO_ROOT = EXPERIMENT_DIR.parents[1]
 SHARED_DIR = REPO_ROOT / "experiments" / "_shared"
-WORKER_SCRIPT = REPO_ROOT / "experiments" / "scaling" / "scripts" / "native_shard_worker.py"
+WORKER_SCRIPT = (
+    REPO_ROOT / "experiments" / "scaling" / "scripts" / "native_shard_worker.py"
+)
 
 CONDITION_FAILURE_SHARDS = {
     "baseline": [],
@@ -51,7 +53,9 @@ def utc_now() -> str:
 
 def write_json(path: Path, payload: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def read_json(path: Path) -> Dict[str, Any]:
@@ -87,7 +91,9 @@ def chunked(items: Sequence[int], size: int) -> Iterable[List[int]]:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--framework", choices=sorted(FRAMEWORKS), required=True)
-    parser.add_argument("--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True)
+    parser.add_argument(
+        "--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True
+    )
     parser.add_argument("--rep", type=int, default=1)
     parser.add_argument("--shared-root", default="/workspace/mmirage-recovery")
     parser.add_argument("--gpu-ids", default="0,1,2,3")
@@ -118,7 +124,13 @@ def output_contract() -> Dict[str, Any]:
 
 
 def run_root(args: argparse.Namespace) -> Path:
-    return Path(args.shared_root) / "native_competitors" / args.framework / args.condition / f"rep_{args.rep:02d}"
+    return (
+        Path(args.shared_root)
+        / "native_competitors"
+        / args.framework
+        / args.condition
+        / f"rep_{args.rep:02d}"
+    )
 
 
 def build_manifest(args: argparse.Namespace) -> Dict[str, Any]:
@@ -147,7 +159,12 @@ def build_manifest(args: argparse.Namespace) -> Dict[str, Any]:
     }
 
 
-def write_shard_inputs(args: argparse.Namespace, rows: List[Dict[str, Any]], shards: Sequence[int], num_shards: int) -> List[Path]:
+def write_shard_inputs(
+    args: argparse.Namespace,
+    rows: List[Dict[str, Any]],
+    shards: Sequence[int],
+    num_shards: int,
+) -> List[Path]:
     paths = []
     for shard_id in shards:
         start = (len(rows) * shard_id) // num_shards
@@ -161,7 +178,9 @@ def write_shard_inputs(args: argparse.Namespace, rows: List[Dict[str, Any]], sha
     return paths
 
 
-def shard_complete(args: argparse.Namespace, shard_id: int, expected_ids: List[str]) -> bool:
+def shard_complete(
+    args: argparse.Namespace, shard_id: int, expected_ids: List[str]
+) -> bool:
     status = read_json(args.state_dir / f"shard_{shard_id}" / "status.json")
     output_path = args.state_dir / f"shard_{shard_id}" / "output.jsonl"
     if status.get("status") != "success":
@@ -182,7 +201,9 @@ def launch_worker(
     env["SETUPTOOLS_USE_DISTUTILS"] = "local"
     existing_pythonpath = env.get("PYTHONPATH")
     env["PYTHONPATH"] = (
-        f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}"
+        f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else f"{REPO_ROOT}{os.pathsep}{SHARED_DIR}"
     )
     env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
     env["HF_HOME"] = os.environ.get("HF_HOME", str(Path(args.shared_root) / "hf"))
@@ -217,7 +238,9 @@ def launch_worker(
     ]
     log_dir = args.run_root / "raw_logs" / phase
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_handle = (log_dir / f"native-{args.condition}-r{args.rep:02d}-{phase}-s{shard_id}.log").open("ab")
+    log_handle = (
+        log_dir / f"native-{args.condition}-r{args.rep:02d}-{phase}-s{shard_id}.log"
+    ).open("ab")
     proc = subprocess.Popen(
         command,
         env=env,
@@ -229,7 +252,12 @@ def launch_worker(
     return proc
 
 
-def wait_for_running(args: argparse.Namespace, shard_id: int, proc: subprocess.Popen[str], timeout_seconds: int) -> None:
+def wait_for_running(
+    args: argparse.Namespace,
+    shard_id: int,
+    proc: subprocess.Popen[str],
+    timeout_seconds: int,
+) -> None:
     deadline = time.monotonic() + timeout_seconds
     running_path = args.state_dir / f"shard_{shard_id}" / "running.json"
     while time.monotonic() < deadline:
@@ -268,7 +296,9 @@ def orphaned_engine_cores() -> List[int]:
     return pids
 
 
-def sweep_orphaned_engine_cores(args: argparse.Namespace, max_wait_seconds: int = 90) -> List[int]:
+def sweep_orphaned_engine_cores(
+    args: argparse.Namespace, max_wait_seconds: int = 90
+) -> List[int]:
     """Kill orphaned vLLM engine cores and wait for GPU memory to drain."""
     orphans = orphaned_engine_cores()
     if not orphans:
@@ -292,7 +322,11 @@ def sweep_orphaned_engine_cores(args: argparse.Namespace, max_wait_seconds: int 
     while time.monotonic() - (freed_at or 0) < max_wait_seconds:
         try:
             mem_used = subprocess.run(
-                ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                [
+                    "nvidia-smi",
+                    "--query-gpu=memory.used",
+                    "--format=csv,noheader,nounits",
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -334,7 +368,9 @@ def run_phase(
     fail_set = set(fail_shards)
     kill_events: List[Dict[str, Any]] = []
     pod_records: List[Dict[str, Any]] = []
-    for wave_index, wave_shards in enumerate(chunked(list(shards), args.max_active_shards), start=1):
+    for wave_index, wave_shards in enumerate(
+        chunked(list(shards), args.max_active_shards), start=1
+    ):
         wave_phase = f"{phase}_w{wave_index:02d}"
         sweep_orphaned_engine_cores(args)
         procs: Dict[int, subprocess.Popen[str]] = {}
@@ -348,12 +384,21 @@ def run_phase(
         wave_fail = [shard_id for shard_id in wave_shards if shard_id in fail_set]
         if wave_fail:
             for shard_id in wave_fail:
-                wait_for_running(args, shard_id, procs[shard_id], args.kill_after_seconds * 4 + 120)
+                wait_for_running(
+                    args, shard_id, procs[shard_id], args.kill_after_seconds * 4 + 120
+                )
             time.sleep(args.kill_after_seconds)
             for shard_id in wave_fail:
                 if procs[shard_id].poll() is None:
                     kill_worker(procs[shard_id])
-                    kill_events.append({"shard_id": shard_id, "phase": wave_phase, "requested_at": utc_now(), "method": "SIGTERM to worker process group"})
+                    kill_events.append(
+                        {
+                            "shard_id": shard_id,
+                            "phase": wave_phase,
+                            "requested_at": utc_now(),
+                            "method": "SIGTERM to worker process group",
+                        }
+                    )
         for shard_id in wave_shards:
             proc = procs[shard_id]
             returncode = proc.wait()
@@ -387,14 +432,22 @@ def run_phase(
     return summary
 
 
-def snapshot_completed_shards(args: argparse.Namespace, expected_by_shard: Dict[int, List[str]]) -> Dict[str, Any]:
+def snapshot_completed_shards(
+    args: argparse.Namespace, expected_by_shard: Dict[int, List[str]]
+) -> Dict[str, Any]:
     snapshot = {}
     for shard_id in range(TOTAL_SHARDS):
         output_path = args.state_dir / f"shard_{shard_id}" / "output.jsonl"
         if shard_complete(args, shard_id, expected_by_shard[shard_id]):
-            snapshot[str(shard_id)] = {"completed": True, "output_sha256": file_sha256(output_path), "rows": len(read_jsonl(output_path))}
+            snapshot[str(shard_id)] = {
+                "completed": True,
+                "output_sha256": file_sha256(output_path),
+                "rows": len(read_jsonl(output_path)),
+            }
     payload = {"condition": args.condition, "rep": args.rep, "snapshot": snapshot}
-    write_json(args.run_root / "controller" / "completed_shards_before_retry.json", payload)
+    write_json(
+        args.run_root / "controller" / "completed_shards_before_retry.json", payload
+    )
     return payload
 
 
@@ -409,7 +462,9 @@ def main() -> int:
 
     manifest = build_manifest(args)
     planned_only = args.dry_run or args.allow_unimplemented
-    manifest["execution_status"] = "planned_native_recovery_run_not_executed" if planned_only else "completed"
+    manifest["execution_status"] = (
+        "planned_native_recovery_run_not_executed" if planned_only else "completed"
+    )
     if planned_only:
         write_json(args.run_root / "controller" / "dry_run_manifest.json", manifest)
         print(json.dumps(manifest, indent=2, sort_keys=True))
@@ -417,20 +472,31 @@ def main() -> int:
 
     if args.run_root.exists() and any(args.run_root.iterdir()):
         if not args.overwrite:
-            raise SystemExit(f"Run directory already exists: {args.run_root} (pass --overwrite to replace it)")
+            raise SystemExit(
+                f"Run directory already exists: {args.run_root} (pass --overwrite to replace it)"
+            )
         shutil.rmtree(args.run_root)
     args.run_root.mkdir(parents=True, exist_ok=True)
     write_json(args.run_root / "controller" / "run_manifest.json", manifest)
 
     try:
-        rows = read_jsonl(Path(args.shared_root) / "data" / "ultrachat_200k" / "subset.jsonl")
-        order_rows = read_jsonl(Path(args.shared_root) / "data" / "ultrachat_200k" / "id_order.jsonl")
+        rows = read_jsonl(
+            Path(args.shared_root) / "data" / "ultrachat_200k" / "subset.jsonl"
+        )
+        order_rows = read_jsonl(
+            Path(args.shared_root) / "data" / "ultrachat_200k" / "id_order.jsonl"
+        )
     except Exception as exc:
         raise SystemExit(f"Failed to read recovery workload under --shared-root: {exc}")
 
-    expected_ids = [str(row["stable_id"]) for row in sorted(order_rows, key=lambda row: int(row["order_index"]))]
+    expected_ids = [
+        str(row["stable_id"])
+        for row in sorted(order_rows, key=lambda row: int(row["order_index"]))
+    ]
     if len(rows) != len(expected_ids):
-        raise SystemExit(f"Workload rows ({len(rows)}) do not match id_order rows ({len(expected_ids)})")
+        raise SystemExit(
+            f"Workload rows ({len(rows)}) do not match id_order rows ({len(expected_ids)})"
+        )
     expected_by_shard: Dict[int, List[str]] = {}
     for shard_id in range(TOTAL_SHARDS):
         start = (len(rows) * shard_id) // TOTAL_SHARDS
@@ -442,24 +508,42 @@ def main() -> int:
 
     overall_started = time.monotonic()
     sweep_orphaned_engine_cores(args)
-    initial = run_phase(args, "initial", list(range(TOTAL_SHARDS)), fail_shards, expected_by_shard)
+    initial = run_phase(
+        args, "initial", list(range(TOTAL_SHARDS)), fail_shards, expected_by_shard
+    )
     snapshot = snapshot_completed_shards(args, expected_by_shard)
-    completed_before_retry = {int(k): v["output_sha256"] for k, v in snapshot["snapshot"].items()}
+    completed_before_retry = {
+        int(k): v["output_sha256"] for k, v in snapshot["snapshot"].items()
+    }
 
     retried_shards: List[int] = []
     retry_summaries = []
     rounds_needed = 0
-    initial_incomplete = [shard_id for shard_id in range(TOTAL_SHARDS) if not shard_complete(args, shard_id, expected_by_shard[shard_id])]
+    initial_incomplete = [
+        shard_id
+        for shard_id in range(TOTAL_SHARDS)
+        if not shard_complete(args, shard_id, expected_by_shard[shard_id])
+    ]
     incomplete = list(initial_incomplete)
     for round_idx in range(1, args.max_rounds + 1):
-        incomplete = [shard_id for shard_id in range(TOTAL_SHARDS) if not shard_complete(args, shard_id, expected_by_shard[shard_id])]
+        incomplete = [
+            shard_id
+            for shard_id in range(TOTAL_SHARDS)
+            if not shard_complete(args, shard_id, expected_by_shard[shard_id])
+        ]
         if not incomplete:
             break
         rounds_needed = round_idx
         retried_shards.extend(incomplete)
-        retry_summaries.append(run_phase(args, f"retry_{round_idx}", incomplete, [], expected_by_shard))
+        retry_summaries.append(
+            run_phase(args, f"retry_{round_idx}", incomplete, [], expected_by_shard)
+        )
 
-    final_incomplete = [shard_id for shard_id in range(TOTAL_SHARDS) if not shard_complete(args, shard_id, expected_by_shard[shard_id])]
+    final_incomplete = [
+        shard_id
+        for shard_id in range(TOTAL_SHARDS)
+        if not shard_complete(args, shard_id, expected_by_shard[shard_id])
+    ]
     overall_wall = round(time.monotonic() - overall_started, 3)
 
     merged_rows: List[Dict[str, Any]] = []
@@ -513,10 +597,14 @@ def main() -> int:
         "missing_ids": missing,
         "duplicate_ids": duplicates,
         "unexpected_ids": unexpected,
-        "order_after_merge_matches_expected": checks["order_after_merge_matches_expected"],
+        "order_after_merge_matches_expected": checks[
+            "order_after_merge_matches_expected"
+        ],
         "final_incomplete_shards": final_incomplete,
     }
-    rows_recomputed = sum(len(expected_by_shard[shard_id]) for shard_id in retried_shards)
+    rows_recomputed = sum(
+        len(expected_by_shard[shard_id]) for shard_id in retried_shards
+    )
     summary = {
         "framework": args.framework,
         "condition": args.condition,
@@ -527,10 +615,14 @@ def main() -> int:
             "shards_recomputed_count": len(set(retried_shards)),
             "completed_shards_reused": TOTAL_SHARDS - len(set(retried_shards)),
             "rows_recomputed": rows_recomputed,
-            "fraction_of_total_workload_recomputed": round(rows_recomputed / len(rows), 6),
+            "fraction_of_total_workload_recomputed": round(
+                rows_recomputed / len(rows), 6
+            ),
             "failure_plus_recovery_wall_time_seconds": overall_wall,
             "initial_phase_wall_seconds": initial["wall_seconds"],
-            "retry_phases_wall_seconds": [summary_entry["wall_seconds"] for summary_entry in retry_summaries],
+            "retry_phases_wall_seconds": [
+                summary_entry["wall_seconds"] for summary_entry in retry_summaries
+            ],
             "retry_rounds_needed": rounds_needed,
             "final_incomplete_shards": final_incomplete,
         },

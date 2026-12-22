@@ -48,11 +48,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def resolved_revision(repo_id: str, repo_type: str, revision: Optional[str]) -> Optional[str]:
+def resolved_revision(
+    repo_id: str, repo_type: str, revision: Optional[str]
+) -> Optional[str]:
     try:
         from huggingface_hub import HfApi
 
-        info = HfApi().repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+        info = HfApi().repo_info(
+            repo_id=repo_id, repo_type=repo_type, revision=revision
+        )
         return getattr(info, "sha", None)
     except Exception:
         return revision
@@ -150,7 +154,9 @@ def main() -> None:
         "rows_sha256": sha256_file(rows_path),
         "image_count": len(list(images_dir.glob("*.png"))),
     }
-    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
+    (output_dir / "metadata.json").write_text(
+        json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8"
+    )
     print(json.dumps(metadata, indent=2, sort_keys=True))
 
 

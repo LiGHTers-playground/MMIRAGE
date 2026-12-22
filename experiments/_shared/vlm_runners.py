@@ -57,7 +57,9 @@ VLM_REFORMAT_TEMPLATE = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", choices=["sglang", "datatrove", "nemo_curator"], required=True)
+    parser.add_argument(
+        "--framework", choices=["sglang", "datatrove", "nemo_curator"], required=True
+    )
     parser.add_argument("--input-jsonl", required=True)
     parser.add_argument("--image-base-path", required=True)
     parser.add_argument("--output-jsonl", required=True)
@@ -87,17 +89,27 @@ def _runner_status(stats: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _contract_rows(rows: List[Dict[str, Any]], answers: Dict[str, str], id_field: str) -> List[Dict[str, Any]]:
+def _contract_rows(
+    rows: List[Dict[str, Any]], answers: Dict[str, str], id_field: str
+) -> List[Dict[str, Any]]:
     contract: List[Dict[str, Any]] = []
     for row in rows:
-        item = {id_field: row[id_field], "formatted_description": answers.get(str(row[id_field]), "")}
+        item = {
+            id_field: row[id_field],
+            "formatted_description": answers.get(str(row[id_field]), ""),
+        }
         if "source_index" in row:
             item["source_index"] = row["source_index"]
         contract.append(item)
     return contract
 
 
-def _write_contract(output_path: Path, rows: List[Dict[str, Any]], answers: Dict[str, str], id_field: str) -> None:
+def _write_contract(
+    output_path: Path,
+    rows: List[Dict[str, Any]],
+    answers: Dict[str, str],
+    id_field: str,
+) -> None:
     write_jsonl(output_path, _contract_rows(rows, answers, id_field))
 
 
@@ -108,7 +120,9 @@ def _output_tokens(answers: Dict[str, str], model: str) -> int:
     return sum(len(tokenizer.encode(text)) for text in answers.values())
 
 
-def _spawn_sglang_server(model: str, port: int, log_path: Optional[Path]) -> subprocess.Popen:
+def _spawn_sglang_server(
+    model: str, port: int, log_path: Optional[Path]
+) -> subprocess.Popen:
     command = [
         sys.executable,
         "-m",
@@ -129,8 +143,16 @@ def _spawn_sglang_server(model: str, port: int, log_path: Optional[Path]) -> sub
     env = os.environ.copy()
     if log_path is not None:
         log_fh = open(log_path, "a", encoding="utf-8")
-        return subprocess.Popen(command, stdout=log_fh, stderr=log_fh, env=env, start_new_session=True)
-    return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        return subprocess.Popen(
+            command, stdout=log_fh, stderr=log_fh, env=env, start_new_session=True
+        )
+    return subprocess.Popen(
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        start_new_session=True,
+    )
 
 
 def _terminate_sglang_server(proc: subprocess.Popen) -> None:
@@ -177,7 +199,12 @@ def run_sglang_vlm(
             _wait_for_http(f"http://127.0.0.1:{port}/v1/models", server, timeout=900.0)
             model_load_seconds = time.perf_counter() - started
             prompt_rows = [
-                {**row, "__vlm_prompt_text": VLM_REFORMAT_TEMPLATE.format(caption=str(row.get(text_field, "")))}
+                {
+                    **row,
+                    "__vlm_prompt_text": VLM_REFORMAT_TEMPLATE.format(
+                        caption=str(row.get(text_field, ""))
+                    ),
+                }
                 for row in rows
             ]
             write_jsonl(prompts_path, prompt_rows)
@@ -238,8 +265,12 @@ def run_sglang_vlm(
                     f"Server log: {server_log}"
                 )
             _write_contract(output_path, rows, answers, id_field)
-            output_tokens = int(summary.get("total_output_tokens") or _output_tokens(answers, model))
-            stats = _runner_stats(rows, 0, output_tokens, model_load_seconds, runtime_seconds)
+            output_tokens = int(
+                summary.get("total_output_tokens") or _output_tokens(answers, model)
+            )
+            stats = _runner_stats(
+                rows, 0, output_tokens, model_load_seconds, runtime_seconds
+            )
             return stats
     finally:
         _terminate_sglang_server(server)
@@ -275,7 +306,14 @@ def run_datatrove_vlm(
         full_path = image_path if image_path.is_absolute() else image_base / image_path
         media = None
         if full_path.exists():
-            media = [Media(id=str(row[id_field]), type=MediaType.IMAGE, url=str(full_path), path=str(full_path))]
+            media = [
+                Media(
+                    id=str(row[id_field]),
+                    type=MediaType.IMAGE,
+                    url=str(full_path),
+                    path=str(full_path),
+                )
+            ]
         documents.append(
             Document(
                 text=VLM_REFORMAT_TEMPLATE.format(caption=str(row.get(text_field, ""))),
@@ -287,20 +325,31 @@ def run_datatrove_vlm(
 
     answers: Dict[str, str] = {}
 
-    async def rollout(document: Document, generate: Callable, shared: Dict[str, str], **_: Any) -> Any:
+    async def rollout(
+        document: Document, generate: Callable, shared: Dict[str, str], **_: Any
+    ) -> Any:
         content: List[Dict[str, Any]] = []
         image_path = Path(str(document.metadata.get(image_field, "")))
         full_path = image_path if image_path.is_absolute() else image_base / image_path
         if full_path.exists():
-            content.append({"type": "image_url", "image_url": {"url": image_data_url(image_path, image_base)}})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": image_data_url(image_path, image_base)},
+                }
+            )
         content.append({"type": "text", "text": document.text})
         result = await generate({"messages": [{"role": "user", "content": content}]})
         shared[document.id] = result.text
-        return InferenceResult(text=result.text, finish_reason=result.finish_reason, usage=result.usage)
+        return InferenceResult(
+            text=result.text, finish_reason=result.finish_reason, usage=result.usage
+        )
 
     port = _pick_free_port()
     server_log = log_path.with_name(log_path.stem + ".vllm.log") if log_path else None
-    server = _spawn_vllm_server(model, port=port, max_model_len=8192, log_path=server_log)
+    server = _spawn_vllm_server(
+        model, port=port, max_model_len=8192, log_path=server_log
+    )
     model_load_seconds = 0.0
     runtime_seconds = 0.0
     writer_scratch = Path(tempfile.mkdtemp(prefix="datatrove_vlm_out_"))
@@ -381,12 +430,26 @@ def run_nemo_curator_vlm(
             descriptions: list[str] = []
             for row in df.to_dict(orient="records"):
                 image_path = Path(str(row.get(image_field, "")))
-                full_path = image_path if image_path.is_absolute() else image_base / image_path
+                full_path = (
+                    image_path if image_path.is_absolute() else image_base / image_path
+                )
                 content: List[Dict[str, Any]] = []
                 if full_path.exists():
-                    content.append({"type": "image_url", "image_url": {"url": image_data_url(image_path, image_base)}})
+                    content.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": image_data_url(image_path, image_base)
+                            },
+                        }
+                    )
                 content.append(
-                    {"type": "text", "text": VLM_REFORMAT_TEMPLATE.format(caption=str(row.get(text_field, "")))}
+                    {
+                        "type": "text",
+                        "text": VLM_REFORMAT_TEMPLATE.format(
+                            caption=str(row.get(text_field, ""))
+                        ),
+                    }
                 )
                 result = self.client.query_model(
                     messages=[{"role": "user", "content": content}],
@@ -405,12 +468,19 @@ def run_nemo_curator_vlm(
                 )
                 descriptions.append(result[0] if result else "")
             df["formatted_description"] = descriptions
-            return DocumentBatch(dataset_name=batch.dataset_name, data=df, _metadata=batch._metadata, _stage_perf=batch._stage_perf)
+            return DocumentBatch(
+                dataset_name=batch.dataset_name,
+                data=df,
+                _metadata=batch._metadata,
+                _stage_perf=batch._stage_perf,
+            )
 
     port = _pick_free_port()
     base_url = f"http://127.0.0.1:{port}"
     server_log = log_path.with_name(log_path.stem + ".vllm.log") if log_path else None
-    server = _spawn_vllm_server(model, port=port, max_model_len=8192, log_path=server_log)
+    server = _spawn_vllm_server(
+        model, port=port, max_model_len=8192, log_path=server_log
+    )
     model_load_seconds = 0.0
     runtime_seconds = 0.0
     answers: Dict[str, str] = {}
@@ -422,7 +492,10 @@ def run_nemo_curator_vlm(
             input_path = Path(scratch) / "shard.jsonl"
             output_dir = Path(scratch) / "output"
             write_jsonl(input_path, rows)
-            pipeline = Pipeline(name="native_vlm_caption", description="Native VLM caption via NeMo Curator")
+            pipeline = Pipeline(
+                name="native_vlm_caption",
+                description="Native VLM caption via NeMo Curator",
+            )
             pipeline.add_stage(JsonlReader(file_paths=str(input_path)))
             pipeline.add_stage(CaptionStage(base_url=f"{base_url}/v1"))
             pipeline.add_stage(JsonlWriter(path=str(output_dir)))
@@ -438,7 +511,9 @@ def run_nemo_curator_vlm(
                     for line in handle:
                         if line.strip():
                             item = json.loads(line)
-                            answers[str(item.get(id_field))] = item.get("formatted_description", "")
+                            answers[str(item.get(id_field))] = item.get(
+                                "formatted_description", ""
+                            )
             runtime_seconds = time.perf_counter() - started
     finally:
         _terminate_server(server)
@@ -482,7 +557,9 @@ def main() -> int:
     status = _runner_status(stats)
     status_path = Path(args.status_json)
     status_path.parent.mkdir(parents=True, exist_ok=True)
-    status_path.write_text(json.dumps(status, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    status_path.write_text(
+        json.dumps(status, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(json.dumps(status, indent=2, sort_keys=True))
     return 0
 

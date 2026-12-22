@@ -36,11 +36,15 @@ def package_version(package: str) -> Optional[str]:
     return command_output([sys.executable, "-c", code])
 
 
-def resolved_revision(repo_id: str, repo_type: str, revision: Optional[str]) -> Optional[str]:
+def resolved_revision(
+    repo_id: str, repo_type: str, revision: Optional[str]
+) -> Optional[str]:
     try:
         from huggingface_hub import HfApi
 
-        info = HfApi().repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+        info = HfApi().repo_info(
+            repo_id=repo_id, repo_type=repo_type, revision=revision
+        )
         return getattr(info, "sha", None)
     except Exception:
         return revision

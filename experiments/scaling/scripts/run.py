@@ -65,7 +65,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--workload-jsonl", default=None)
     parser.add_argument("--output-root", default=None)
     parser.add_argument("--gpu-count", type=int, default=None)
-    parser.add_argument("--visible-gpus", default=None, help="Comma-separated physical GPU IDs")
+    parser.add_argument(
+        "--visible-gpus", default=None, help="Comma-separated physical GPU IDs"
+    )
     parser.add_argument("--repetitions", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--repetition-start", type=int, default=1)
@@ -102,10 +104,7 @@ def command_output(command: List[str], timeout: int = 30) -> Optional[str]:
 
 
 def package_version(package: str) -> Optional[str]:
-    code = (
-        "import importlib.metadata as m\n"
-        f"print(m.version('{package}'))\n"
-    )
+    code = f"import importlib.metadata as m\nprint(m.version('{package}'))\n"
     return command_output([sys.executable, "-c", code])
 
 
@@ -165,7 +164,9 @@ def load_run_config(args: argparse.Namespace) -> Dict[str, Any]:
     if args.gpu_count is not None:
         cfg["gpu_count"] = args.gpu_count
     if args.visible_gpus is not None:
-        cfg["visible_gpus"] = [int(item.strip()) for item in args.visible_gpus.split(",") if item.strip()]
+        cfg["visible_gpus"] = [
+            int(item.strip()) for item in args.visible_gpus.split(",") if item.strip()
+        ]
     if args.repetitions is not None:
         cfg["repetitions"] = args.repetitions
     if args.batch_size is not None:
@@ -190,7 +191,9 @@ def concrete_mmirage_config(
     recipe["loading_params"]["shard_id"] = shard_id
     recipe["loading_params"]["batch_size"] = batch_size
     recipe.setdefault("execution_params", {})
-    recipe["execution_params"].update({"mode": "local", "retry": False, "merge": False, "max_retries": 0})
+    recipe["execution_params"].update(
+        {"mode": "local", "retry": False, "merge": False, "max_retries": 0}
+    )
     return recipe
 
 
@@ -228,8 +231,23 @@ def launch_shards(
         )
         config_path = configs_dir / f"shard_{shard_id}.yaml"
         write_mmirage_config(config_path, shard_config)
-        command = [sys.executable, "-m", "mmirage.runtime.shard_worker", "--config", str(config_path), "--shard-id", str(shard_id)]
-        commands.append({"shard_id": shard_id, "gpu_id": gpu_id, "command": command, "config": str(config_path)})
+        command = [
+            sys.executable,
+            "-m",
+            "mmirage.runtime.shard_worker",
+            "--config",
+            str(config_path),
+            "--shard-id",
+            str(shard_id),
+        ]
+        commands.append(
+            {
+                "shard_id": shard_id,
+                "gpu_id": gpu_id,
+                "command": command,
+                "config": str(config_path),
+            }
+        )
 
     if dry_run:
         return {"dry_run": True, "commands": commands}
@@ -240,7 +258,11 @@ def launch_shards(
         env = os.environ.copy()
         env.update(extra_env)
         existing_pythonpath = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = f"{source_path}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else source_path
+        env["PYTHONPATH"] = (
+            f"{source_path}{os.pathsep}{existing_pythonpath}"
+            if existing_pythonpath
+            else source_path
+        )
         env["CUDA_VISIBLE_DEVICES"] = str(item["gpu_id"])
         env["MMIRAGE_COLLECT_STATS"] = "1"
         log_path = logs_dir / f"shard_{item['shard_id']}.log"
@@ -260,7 +282,14 @@ def launch_shards(
             returncode = proc.wait()
             log_handle.close()
             if returncode != 0:
-                failures.append({"shard_id": item["shard_id"], "gpu_id": item["gpu_id"], "returncode": returncode, "log": str(log_path)})
+                failures.append(
+                    {
+                        "shard_id": item["shard_id"],
+                        "gpu_id": item["gpu_id"],
+                        "returncode": returncode,
+                        "log": str(log_path),
+                    }
+                )
     except KeyboardInterrupt:
         for proc, _, _, _ in processes:
             if proc.poll() is None:
@@ -277,7 +306,9 @@ def read_status(path: Path) -> Dict[str, Any]:
         return {"status": "missing", "error": str(exc)}
 
 
-def weighted_mean(values: Iterable[tuple[Optional[float], Optional[int]]]) -> Optional[float]:
+def weighted_mean(
+    values: Iterable[tuple[Optional[float], Optional[int]]],
+) -> Optional[float]:
     total_weight = 0
     total = 0.0
     for value, weight in values:
@@ -291,10 +322,17 @@ def weighted_mean(values: Iterable[tuple[Optional[float], Optional[int]]]) -> Op
     return round(total / total_weight, 6)
 
 
-def aggregate_repetition(run_dir: Path, gpu_count: int, repetition: int, wall_seconds: float) -> Dict[str, Any]:
-    statuses = [read_status(run_dir / "state" / f"shard_{idx}" / "status.json") for idx in range(gpu_count)]
+def aggregate_repetition(
+    run_dir: Path, gpu_count: int, repetition: int, wall_seconds: float
+) -> Dict[str, Any]:
+    statuses = [
+        read_status(run_dir / "state" / f"shard_{idx}" / "status.json")
+        for idx in range(gpu_count)
+    ]
     successful = [status for status in statuses if status.get("status") == "success"]
-    failed = [idx for idx, status in enumerate(statuses) if status.get("status") != "success"]
+    failed = [
+        idx for idx, status in enumerate(statuses) if status.get("status") != "success"
+    ]
     stats = [status.get("stats") or {} for status in successful]
 
     rows = sum(int(item.get("rows_processed") or 0) for item in stats)
@@ -302,11 +340,15 @@ def aggregate_repetition(run_dir: Path, gpu_count: int, repetition: int, wall_se
     output_tokens = sum(int(item.get("output_tokens") or 0) for item in stats)
     load_times = [float(item.get("model_load_seconds") or 0.0) for item in stats]
     shard_runtimes = [float(item.get("runtime_seconds") or 0.0) for item in stats]
-    inference_runtimes = [float(item.get("inference_runtime_seconds") or 0.0) for item in stats]
+    inference_runtimes = [
+        float(item.get("inference_runtime_seconds") or 0.0) for item in stats
+    ]
     model_loading_seconds = max(load_times) if load_times else 0.0
     model_loading_seconds_sum = sum(load_times)
     steady_wall = max(0.0, wall_seconds - model_loading_seconds)
-    mean_gpu_util = weighted_mean((item.get("gpu_util_mean"), item.get("gpu_util_samples")) for item in stats)
+    mean_gpu_util = weighted_mean(
+        (item.get("gpu_util_mean"), item.get("gpu_util_samples")) for item in stats
+    )
 
     row = {
         "gpu_count": gpu_count,
@@ -317,15 +359,31 @@ def aggregate_repetition(run_dir: Path, gpu_count: int, repetition: int, wall_se
         "end_to_end_wall_seconds": round(wall_seconds, 6),
         "model_loading_seconds": round(model_loading_seconds, 6),
         "model_loading_seconds_sum": round(model_loading_seconds_sum, 6),
-        "aggregate_output_tok_s": round(output_tokens / wall_seconds, 6) if wall_seconds > 0 else None,
-        "output_tok_s_per_gpu": round(output_tokens / (wall_seconds * gpu_count), 6) if wall_seconds > 0 else None,
+        "aggregate_output_tok_s": round(output_tokens / wall_seconds, 6)
+        if wall_seconds > 0
+        else None,
+        "output_tok_s_per_gpu": round(output_tokens / (wall_seconds * gpu_count), 6)
+        if wall_seconds > 0
+        else None,
         "rows_s": round(rows / wall_seconds, 6) if wall_seconds > 0 else None,
-        "steady_state_output_tok_s": round(output_tokens / steady_wall, 6) if steady_wall > 0 else None,
-        "steady_state_output_tok_s_per_gpu": round(output_tokens / (steady_wall * gpu_count), 6) if steady_wall > 0 else None,
-        "steady_state_rows_s": round(rows / steady_wall, 6) if steady_wall > 0 else None,
+        "steady_state_output_tok_s": round(output_tokens / steady_wall, 6)
+        if steady_wall > 0
+        else None,
+        "steady_state_output_tok_s_per_gpu": round(
+            output_tokens / (steady_wall * gpu_count), 6
+        )
+        if steady_wall > 0
+        else None,
+        "steady_state_rows_s": round(rows / steady_wall, 6)
+        if steady_wall > 0
+        else None,
         "mean_gpu_utilization": mean_gpu_util,
-        "max_shard_runtime_seconds": round(max(shard_runtimes), 6) if shard_runtimes else None,
-        "max_shard_inference_runtime_seconds": round(max(inference_runtimes), 6) if inference_runtimes else None,
+        "max_shard_runtime_seconds": round(max(shard_runtimes), 6)
+        if shard_runtimes
+        else None,
+        "max_shard_inference_runtime_seconds": round(max(inference_runtimes), 6)
+        if inference_runtimes
+        else None,
         "successful_shards": len(successful),
         "failed_shards": ";".join(str(idx) for idx in failed),
         **energy_columns(run_dir, gpu_count, wall_seconds, rows, output_tokens),
@@ -362,7 +420,9 @@ def mean_std(values: Iterable[Any]) -> Dict[str, Optional[float]]:
     }
 
 
-def build_summary(rows: List[Dict[str, Any]], metadata: Dict[str, Any]) -> Dict[str, Any]:
+def build_summary(
+    rows: List[Dict[str, Any]], metadata: Dict[str, Any]
+) -> Dict[str, Any]:
     metric_names = [
         "processed_rows",
         "total_input_tokens",
@@ -392,13 +452,22 @@ def build_summary(rows: List[Dict[str, Any]], metadata: Dict[str, Any]) -> Dict[
     summary_rows = []
     baseline = None
     if 1 in grouped:
-        baseline = mean_std(row.get("aggregate_output_tok_s") for row in grouped[1])["mean"]
+        baseline = mean_std(row.get("aggregate_output_tok_s") for row in grouped[1])[
+            "mean"
+        ]
 
     for gpu_count in sorted(grouped):
         group = grouped[gpu_count]
-        metrics = {metric: mean_std(row.get(metric) for row in group) for metric in metric_names}
+        metrics = {
+            metric: mean_std(row.get(metric) for row in group)
+            for metric in metric_names
+        }
         throughput_mean = metrics["aggregate_output_tok_s"]["mean"]
-        speedup = round(throughput_mean / baseline, 6) if baseline and throughput_mean else None
+        speedup = (
+            round(throughput_mean / baseline, 6)
+            if baseline and throughput_mean
+            else None
+        )
         efficiency = round(speedup / gpu_count, 6) if speedup is not None else None
         summary_rows.append(
             {
@@ -453,17 +522,33 @@ def write_summary_csv(path: Path, summary: Dict[str, Any]) -> None:
                 {
                     "gpu_count": item["gpu_count"],
                     "repetitions": item["repetitions"],
-                    "aggregate_output_tok_s_mean": metrics["aggregate_output_tok_s"]["mean"],
-                    "aggregate_output_tok_s_std": metrics["aggregate_output_tok_s"]["std"],
-                    "output_tok_s_per_gpu_mean": metrics["output_tok_s_per_gpu"]["mean"],
+                    "aggregate_output_tok_s_mean": metrics["aggregate_output_tok_s"][
+                        "mean"
+                    ],
+                    "aggregate_output_tok_s_std": metrics["aggregate_output_tok_s"][
+                        "std"
+                    ],
+                    "output_tok_s_per_gpu_mean": metrics["output_tok_s_per_gpu"][
+                        "mean"
+                    ],
                     "output_tok_s_per_gpu_std": metrics["output_tok_s_per_gpu"]["std"],
                     "rows_s_mean": metrics["rows_s"]["mean"],
                     "rows_s_std": metrics["rows_s"]["std"],
-                    "end_to_end_wall_seconds_mean": metrics["end_to_end_wall_seconds"]["mean"],
-                    "end_to_end_wall_seconds_std": metrics["end_to_end_wall_seconds"]["std"],
-                    "model_loading_seconds_mean": metrics["model_loading_seconds"]["mean"],
-                    "model_loading_seconds_std": metrics["model_loading_seconds"]["std"],
-                    "mean_gpu_utilization_mean": metrics["mean_gpu_utilization"]["mean"],
+                    "end_to_end_wall_seconds_mean": metrics["end_to_end_wall_seconds"][
+                        "mean"
+                    ],
+                    "end_to_end_wall_seconds_std": metrics["end_to_end_wall_seconds"][
+                        "std"
+                    ],
+                    "model_loading_seconds_mean": metrics["model_loading_seconds"][
+                        "mean"
+                    ],
+                    "model_loading_seconds_std": metrics["model_loading_seconds"][
+                        "std"
+                    ],
+                    "mean_gpu_utilization_mean": metrics["mean_gpu_utilization"][
+                        "mean"
+                    ],
                     "mean_gpu_utilization_std": metrics["mean_gpu_utilization"]["std"],
                     "speedup_vs_1gpu": item["speedup_vs_1gpu"],
                     "parallel_efficiency": item["parallel_efficiency"],
@@ -487,15 +572,25 @@ def write_latex_table(path: Path, summary: Dict[str, Any]) -> None:
     ]
     for item in summary["summary"]:
         metrics = item["metrics"]
-        speedup = "--" if item["speedup_vs_1gpu"] is None else f"{item['speedup_vs_1gpu']:.2f}"
-        efficiency = "--" if item["parallel_efficiency"] is None else f"{item['parallel_efficiency']:.2f}"
+        speedup = (
+            "--"
+            if item["speedup_vs_1gpu"] is None
+            else f"{item['speedup_vs_1gpu']:.2f}"
+        )
+        efficiency = (
+            "--"
+            if item["parallel_efficiency"] is None
+            else f"{item['parallel_efficiency']:.2f}"
+        )
         lines.append(
             f"{item['gpu_count']} & {latex_cell(metrics['aggregate_output_tok_s'])} & "
             f"{latex_cell(metrics['output_tok_s_per_gpu'])} & {latex_cell(metrics['rows_s'])} & "
             f"{speedup} & {efficiency} {line_end}"
         )
     lines.extend(["\\bottomrule", "\\end{tabular}"])
-    lines.append("% Single-node multi-GPU strong scaling only; do not infer multi-node scaling.")
+    lines.append(
+        "% Single-node multi-GPU strong scaling only; do not infer multi-node scaling."
+    )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -509,7 +604,14 @@ def write_all_outputs(output_root: Path, metadata: Dict[str, Any]) -> None:
     plot_script = SCRIPTS_DIR / "plot.py"
     if plot_script.exists() and rows:
         subprocess.run(
-            [sys.executable, str(plot_script), "--summary-csv", str(output_root / "summary.csv"), "--output-dir", str(output_root)],
+            [
+                sys.executable,
+                str(plot_script),
+                "--summary-csv",
+                str(output_root / "summary.csv"),
+                "--output-dir",
+                str(output_root),
+            ],
             check=False,
         )
 
@@ -522,14 +624,20 @@ def main() -> None:
     metadata = environment_metadata()
 
     if args.aggregate_only:
-        previous_metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else metadata
+        previous_metadata = (
+            json.loads(metadata_path.read_text(encoding="utf-8"))
+            if metadata_path.exists()
+            else metadata
+        )
         write_all_outputs(output_root, previous_metadata)
         return
 
     gpu_count = int(cfg["gpu_count"])
     repetitions = int(cfg.get("repetitions", 3))
     batch_size = int(cfg.get("batch_size", 256))
-    visible_gpus = [int(item) for item in cfg.get("visible_gpus", list(range(gpu_count)))]
+    visible_gpus = [
+        int(item) for item in cfg.get("visible_gpus", list(range(gpu_count)))
+    ]
     if gpu_count not in (1, 2, 4):
         raise ValueError("This experiment is restricted to gpu_count in {1, 2, 4}")
     if len(visible_gpus) < gpu_count:
@@ -545,7 +653,11 @@ def main() -> None:
 
     extra_env = {str(k): str(v) for k, v in (cfg.get("environment") or {}).items()}
     workload_metadata_path = workload_jsonl.parent / "metadata.json"
-    workload_metadata = json.loads(workload_metadata_path.read_text(encoding="utf-8")) if workload_metadata_path.exists() else {}
+    workload_metadata = (
+        json.loads(workload_metadata_path.read_text(encoding="utf-8"))
+        if workload_metadata_path.exists()
+        else {}
+    )
     metadata.update(
         {
             "execution_config": cfg.get("execution_config"),
@@ -579,7 +691,9 @@ def main() -> None:
         run_dir = output_root / "runs" / f"gpu_{gpu_count}" / f"rep_{repetition}"
         if run_dir.exists():
             if not args.overwrite:
-                raise RuntimeError(f"Run directory already exists: {run_dir}. Use --overwrite to replace it.")
+                raise RuntimeError(
+                    f"Run directory already exists: {run_dir}. Use --overwrite to replace it."
+                )
             shutil.rmtree(run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
         write_json(run_dir / "run_manifest.json", metadata)
@@ -596,13 +710,23 @@ def main() -> None:
             )
         wall_seconds = time.monotonic() - started
         if result["failures"]:
-            write_json(run_dir / "failed_launch.json", {"wall_seconds": wall_seconds, **result})
-            raise RuntimeError(f"One or more shards failed. See logs under {run_dir / 'logs'}")
+            write_json(
+                run_dir / "failed_launch.json", {"wall_seconds": wall_seconds, **result}
+            )
+            raise RuntimeError(
+                f"One or more shards failed. See logs under {run_dir / 'logs'}"
+            )
         aggregate_repetition(run_dir, gpu_count, repetition, wall_seconds)
         write_all_outputs(output_root, metadata)
 
     write_all_outputs(output_root, metadata)
-    print(json.dumps(json.loads((output_root / "summary.json").read_text(encoding="utf-8")), indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            json.loads((output_root / "summary.json").read_text(encoding="utf-8")),
+            indent=2,
+            sort_keys=True,
+        )
+    )
 
 
 if __name__ == "__main__":

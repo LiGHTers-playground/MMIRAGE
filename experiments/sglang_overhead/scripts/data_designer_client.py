@@ -15,11 +15,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pandas as pd
-from transformers import AutoTokenizer
-
 import data_designer.config as dd
+import pandas as pd
 from data_designer.interface import DataDesigner
+from transformers import AutoTokenizer
 
 
 def parse_args() -> argparse.Namespace:
@@ -44,10 +43,16 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     started = time.monotonic()
-    rows = [json.loads(line) for line in Path(args.prompts_jsonl).read_text().splitlines() if line]
+    rows = [
+        json.loads(line)
+        for line in Path(args.prompts_jsonl).read_text().splitlines()
+        if line
+    ]
     if args.limit is not None:
         rows = rows[: args.limit]
-    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, revision=args.tokenizer_revision)
+    tokenizer = AutoTokenizer.from_pretrained(
+        args.tokenizer, revision=args.tokenizer_revision
+    )
     if args.check_prompts:
         rendered = [
             tokenizer.apply_chat_template(
@@ -59,12 +64,21 @@ def main() -> None:
             for r in rows
         ]
         mismatches = sum(a != r["prompt"] for a, r in zip(rendered, rows))
-        print(json.dumps({"prompt_check_rows": len(rows), "prompt_mismatches": mismatches}))
+        print(
+            json.dumps(
+                {"prompt_check_rows": len(rows), "prompt_mismatches": mismatches}
+            )
+        )
 
     seed = pd.DataFrame(
-        {"source_index": [r["source_index"] for r in rows], "prompt_text": [r["prompt_text"] for r in rows]}
+        {
+            "source_index": [r["source_index"] for r in rows],
+            "prompt_text": [r["prompt_text"] for r in rows],
+        }
     )
-    provider = dd.ModelProvider(name="local-sglang", endpoint=args.base_url.rstrip("/") + "/v1", api_key="none")
+    provider = dd.ModelProvider(
+        name="local-sglang", endpoint=args.base_url.rstrip("/") + "/v1", api_key="none"
+    )
     model = dd.ModelConfig(
         alias="qwen",
         model=args.model,
@@ -80,7 +94,11 @@ def main() -> None:
     )
     builder = dd.DataDesignerConfigBuilder(model_configs=[model])
     builder.with_seed_dataset(dd.DataFrameSeedSource(df=seed))
-    builder.add_column(dd.LLMTextColumnConfig(name="output_text", prompt="{{ prompt_text }}", model_alias="qwen"))
+    builder.add_column(
+        dd.LLMTextColumnConfig(
+            name="output_text", prompt="{{ prompt_text }}", model_alias="qwen"
+        )
+    )
 
     designer = DataDesigner(artifact_path=args.artifact_dir, model_providers=[provider])
     gen_started = time.monotonic()
@@ -88,7 +106,10 @@ def main() -> None:
     gen_wall = time.monotonic() - gen_started
     out = result.load_dataset()
 
-    texts = {int(i): (t if isinstance(t, str) else "") for i, t in zip(out["source_index"], out["output_text"])}
+    texts = {
+        int(i): (t if isinstance(t, str) else "")
+        for i, t in zip(out["source_index"], out["output_text"])
+    }
     total_tokens = 0
     with open(args.output_jsonl, "w", encoding="utf-8") as handle:
         for r in rows:
@@ -97,8 +118,12 @@ def main() -> None:
             total_tokens += n
             handle.write(
                 json.dumps(
-                    {"source_index": r["source_index"], "status": "success" if text else "failed",
-                     "output_text": text, "output_tokens": n},
+                    {
+                        "source_index": r["source_index"],
+                        "status": "success" if text else "failed",
+                        "output_text": text,
+                        "output_tokens": n,
+                    },
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -116,10 +141,15 @@ def main() -> None:
                 "generation_wall_seconds": round(gen_wall, 6),
                 "client_wall_seconds": round(wall, 6),
                 "rows_per_second": round(len(rows) / wall, 6),
-                "output_tokens_per_second_per_gpu": round(total_tokens / (wall * args.gpu_count), 6),
+                "output_tokens_per_second_per_gpu": round(
+                    total_tokens / (wall * args.gpu_count), 6
+                ),
                 "gpu_count": args.gpu_count,
                 "concurrency": args.concurrency,
-                "generation_settings": {"max_tokens": args.max_tokens, "temperature": args.temperature},
+                "generation_settings": {
+                    "max_tokens": args.max_tokens,
+                    "temperature": args.temperature,
+                },
             },
             indent=2,
         )

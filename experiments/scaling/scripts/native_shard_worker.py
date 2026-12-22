@@ -31,7 +31,9 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", required=True, choices=sorted(_frameworks().keys()))
+    parser.add_argument(
+        "--framework", required=True, choices=sorted(_frameworks().keys())
+    )
     parser.add_argument("--input-jsonl", required=True)
     parser.add_argument("--output-jsonl", required=True)
     parser.add_argument("--status-json", required=True)
@@ -39,8 +41,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-new-tokens", type=int, default=256)
     parser.add_argument("--concurrency", type=int, default=32)
-    parser.add_argument("--prompt-style", choices=["rewrite", "raw", "summarize"], default="rewrite")
-    parser.add_argument("--id-field", default="stable_id", help="Workload id column carried into contract output rows.")
+    parser.add_argument(
+        "--prompt-style", choices=["rewrite", "raw", "summarize"], default="rewrite"
+    )
+    parser.add_argument(
+        "--id-field",
+        default="stable_id",
+        help="Workload id column carried into contract output rows.",
+    )
     parser.add_argument("--gpu-id", default="0")
     return parser.parse_args()
 
@@ -62,7 +70,9 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def main() -> int:
@@ -72,7 +82,14 @@ def main() -> int:
     status_path = Path(args.status_json)
     try:
         rows = load_rows(input_path)
-        write_json(status_path.with_name("running.json"), {"started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "gpu_id": args.gpu_id, "input_rows": len(rows)})
+        write_json(
+            status_path.with_name("running.json"),
+            {
+                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "gpu_id": args.gpu_id,
+                "input_rows": len(rows),
+            },
+        )
         runner = _frameworks()[args.framework]
         stats = runner(
             rows=rows,

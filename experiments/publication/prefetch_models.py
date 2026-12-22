@@ -14,8 +14,11 @@ from huggingface_hub import HfApi, snapshot_download
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--models", nargs="+", required=True)
-    p.add_argument("--expected-json", default=None,
-                   help="Optional JSON mapping repo id -> expected commit SHA.")
+    p.add_argument(
+        "--expected-json",
+        default=None,
+        help="Optional JSON mapping repo id -> expected commit SHA.",
+    )
     p.add_argument("--output-json", required=True)
     return p.parse_args()
 
@@ -38,7 +41,9 @@ def main() -> None:
                 "Refusing a cross-hardware run with a different model revision."
             )
         exact_path = Path(snapshot_download(repo_id=repo_id, revision=sha, token=token))
-        main_path = Path(snapshot_download(repo_id=repo_id, revision="main", token=token))
+        main_path = Path(
+            snapshot_download(repo_id=repo_id, revision="main", token=token)
+        )
         if exact_path.name != sha or main_path.name != sha:
             raise SystemExit(
                 f"FATAL: cache resolution mismatch for {repo_id}: "
@@ -48,7 +53,9 @@ def main() -> None:
         print(f"model-cache PASS: {repo_id}@{sha} -> {main_path}")
     out = Path(args.output_json)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out.write_text(
+        json.dumps(resolved, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

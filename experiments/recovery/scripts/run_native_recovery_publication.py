@@ -22,7 +22,10 @@ def safe_sweep_orphaned_engine_cores(args, max_wait_seconds: int = 90):
     if not orphans:
         return []
 
-    print(f"recovery-cleanup: terminating orphaned vLLM engine cores {orphans}", flush=True)
+    print(
+        f"recovery-cleanup: terminating orphaned vLLM engine cores {orphans}",
+        flush=True,
+    )
     for pid in orphans:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -51,7 +54,11 @@ def safe_sweep_orphaned_engine_cores(args, max_wait_seconds: int = 90):
     while time.monotonic() < drain_deadline:
         try:
             result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                [
+                    "nvidia-smi",
+                    "--query-gpu=memory.used",
+                    "--format=csv,noheader,nounits",
+                ],
                 capture_output=True,
                 text=True,
                 check=True,

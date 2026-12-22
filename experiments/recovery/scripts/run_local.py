@@ -59,31 +59,56 @@ def parse_args() -> argparse.Namespace:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     def add_common(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--shared-root", default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT))
-        p.add_argument("--config", default=str(EXPERIMENT_DIR / "configs" / "mmirage_recovery.yaml"))
+        p.add_argument(
+            "--shared-root",
+            default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT),
+        )
+        p.add_argument(
+            "--config",
+            default=str(EXPERIMENT_DIR / "configs" / "mmirage_recovery.yaml"),
+        )
         p.add_argument("--max-active-shards", type=int, default=4)
         p.add_argument("--gpu-ids", default=DEFAULT_GPU_IDS)
         p.add_argument("--wait-timeout-seconds", type=int, default=21600)
         p.add_argument("--kill-after-seconds", type=float, default=None)
 
-    run_p = subparsers.add_parser("run-condition", help="Launch the initial clean or failure phase")
+    run_p = subparsers.add_parser(
+        "run-condition", help="Launch the initial clean or failure phase"
+    )
     add_common(run_p)
-    run_p.add_argument("--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True)
+    run_p.add_argument(
+        "--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True
+    )
     run_p.add_argument("--rep", type=int, default=1)
     run_p.add_argument("--overwrite", action="store_true")
     run_p.add_argument("--baseline-rep", type=int, default=1)
 
-    retry_p = subparsers.add_parser("retry", help="Relaunch only shards MMIRAGE marks incomplete")
+    retry_p = subparsers.add_parser(
+        "retry", help="Relaunch only shards MMIRAGE marks incomplete"
+    )
     add_common(retry_p)
-    retry_p.add_argument("--condition", choices=[c for c in CONDITION_FAILURE_SHARDS if c != "baseline"], required=True)
+    retry_p.add_argument(
+        "--condition",
+        choices=[c for c in CONDITION_FAILURE_SHARDS if c != "baseline"],
+        required=True,
+    )
     retry_p.add_argument("--rep", type=int, default=1)
     retry_p.add_argument("--max-rounds", type=int, default=3)
 
-    status_p = subparsers.add_parser("status", help="Print MMIRAGE shard status for one run")
-    status_p.add_argument("--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True)
+    status_p = subparsers.add_parser(
+        "status", help="Print MMIRAGE shard status for one run"
+    )
+    status_p.add_argument(
+        "--condition", choices=sorted(CONDITION_FAILURE_SHARDS), required=True
+    )
     status_p.add_argument("--rep", type=int, default=1)
-    status_p.add_argument("--shared-root", default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT))
-    status_p.add_argument("--config", default=str(EXPERIMENT_DIR / "configs" / "mmirage_recovery.yaml"))
+    status_p.add_argument(
+        "--shared-root",
+        default=os.environ.get("MMIRAGE_RECOVERY_ROOT", DEFAULT_SHARED_ROOT),
+    )
+    status_p.add_argument(
+        "--config", default=str(EXPERIMENT_DIR / "configs" / "mmirage_recovery.yaml")
+    )
 
     return parser.parse_args()
 
@@ -128,7 +153,14 @@ def shard_env(
     return env
 
 
-def launch_shard(args: argparse.Namespace, condition: str, rep: int, wave_phase: str, shard: int, gpu_id: str) -> subprocess.Popen[str]:
+def launch_shard(
+    args: argparse.Namespace,
+    condition: str,
+    rep: int,
+    wave_phase: str,
+    shard: int,
+    gpu_id: str,
+) -> subprocess.Popen[str]:
     env = os.environ.copy()
     env.update(shard_env(args.shared_root, condition, rep, gpu_id))
     command = [
@@ -192,7 +224,9 @@ def collect_wave_logs(
         log_path = raw_dir / f"{name}.log"
         with log_path.open("ab") as handle:
             handle.write(
-                f"\n[controller] shard={shard} wave_phase={wave_phase} returncode={return_code} exit={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n".encode("utf-8")
+                f"\n[controller] shard={shard} wave_phase={wave_phase} returncode={return_code} exit={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n".encode(
+                    "utf-8"
+                )
             )
         runtime = round(max(0.0, time.monotonic() - launched_at[shard]), 3)
         phase = "Succeeded" if return_code == 0 else "Failed"
@@ -251,11 +285,18 @@ def run_phase(
 ) -> Dict[str, Any]:
     from experiments._shared.gpu_energy import GpuEnergyMeter
 
-    meter = GpuEnergyMeter([int(g) for g in parse_gpu_ids(args.gpu_ids)], run_dir(args.shared_root, condition, rep) / "energy" / phase)
+    meter = GpuEnergyMeter(
+        [int(g) for g in parse_gpu_ids(args.gpu_ids)],
+        run_dir(args.shared_root, condition, rep) / "energy" / phase,
+    )
     meter.__enter__()
     start = time.monotonic()
     started_at = utc_now()
-    state_root = cfg.loading_params.get_state_root() if cfg is not None else run_dir(args.shared_root, condition, rep) / "state"
+    state_root = (
+        cfg.loading_params.get_state_root()
+        if cfg is not None
+        else run_dir(args.shared_root, condition, rep) / "state"
+    )
     kill_events: List[Dict[str, Any]] = []
     pod_records: List[Dict[str, Any]] = []
     gpu_ids = parse_gpu_ids(args.gpu_ids)
@@ -265,9 +306,13 @@ def run_phase(
 
     previous_started_at: Dict[int, Optional[str]] = {}
     for shard in shards:
-        previous_started_at[shard] = read_status(shard_state_dir(shard, str(state_root))).started_at
+        previous_started_at[shard] = read_status(
+            shard_state_dir(shard, str(state_root))
+        ).started_at
 
-    for wave_index, wave_shards in enumerate(chunked(list(shards), args.max_active_shards), start=1):
+    for wave_index, wave_shards in enumerate(
+        chunked(list(shards), args.max_active_shards), start=1
+    ):
         wave_phase = f"{phase}_w{wave_index:02d}"
         procs: Dict[int, subprocess.Popen[str]] = {}
         launched_at: Dict[int, float] = {}
@@ -282,13 +327,28 @@ def run_phase(
         if wave_fail_shards:
             for shard in wave_fail_shards:
                 wait_for_pod_running(
-                    str(state_root), shard, previous_started_at.get(shard), procs[shard], args.wait_timeout_seconds
+                    str(state_root),
+                    shard,
+                    previous_started_at.get(shard),
+                    procs[shard],
+                    args.wait_timeout_seconds,
                 )
             time.sleep(float(kill_after["seconds"]))
-            kill_events.extend(kill_shards(args, condition, rep, wave_phase, wave_fail_shards, procs))
+            kill_events.extend(
+                kill_shards(args, condition, rep, wave_phase, wave_fail_shards, procs)
+            )
 
         pod_records.extend(
-            collect_wave_logs(args, condition, rep, wave_phase, wave_shards, procs, launched_at, gpu_by_shard)
+            collect_wave_logs(
+                args,
+                condition,
+                rep,
+                wave_phase,
+                wave_shards,
+                procs,
+                launched_at,
+                gpu_by_shard,
+            )
         )
 
     wall = round(time.monotonic() - start, 3)
@@ -309,7 +369,12 @@ def run_phase(
         "kill_events": kill_events,
         "pods": pod_records,
     }
-    write_json(run_dir(args.shared_root, condition, rep) / "controller" / f"phase_{phase}.json", summary)
+    write_json(
+        run_dir(args.shared_root, condition, rep)
+        / "controller"
+        / f"phase_{phase}.json",
+        summary,
+    )
     return summary
 
 
@@ -318,7 +383,9 @@ def handle_run_condition(args: argparse.Namespace) -> int:
     rd = run_dir(args.shared_root, args.condition, args.rep)
     if rd.exists():
         if not args.overwrite:
-            raise RuntimeError(f"Run directory already exists: {rd}. Use --overwrite to replace it.")
+            raise RuntimeError(
+                f"Run directory already exists: {rd}. Use --overwrite to replace it."
+            )
         shutil.rmtree(rd)
     rd.mkdir(parents=True, exist_ok=True)
 
@@ -328,9 +395,22 @@ def handle_run_condition(args: argparse.Namespace) -> int:
     try:
         cfg = load_mmirage_config(args.config)
         fail_shards = CONDITION_FAILURE_SHARDS[args.condition]
-        kill_after = baseline_kill_after(args.shared_root, args.baseline_rep, args.kill_after_seconds) if fail_shards else None
+        kill_after = (
+            baseline_kill_after(
+                args.shared_root, args.baseline_rep, args.kill_after_seconds
+            )
+            if fail_shards
+            else None
+        )
         summary = run_phase(
-            args, args.condition, args.rep, "initial", list(range(cfg.loading_params.get_num_shards())), fail_shards, kill_after, cfg=cfg
+            args,
+            args.condition,
+            args.rep,
+            "initial",
+            list(range(cfg.loading_params.get_num_shards())),
+            fail_shards,
+            kill_after,
+            cfg=cfg,
         )
         failed, status_summary = check_failed_shards(cfg)
         summary["mmirage_status_after_phase"] = status_summary.__dict__
@@ -372,10 +452,22 @@ def handle_retry(args: argparse.Namespace) -> int:
             failed, summary = check_failed_shards(cfg)
             if status_exit_code(failed, summary) == 0:
                 snapshot_completed(args, args.condition, args.rep, cfg, "after_retry")
-                print(json.dumps({"status": "already_complete", "summary": summary.__dict__}, indent=2, sort_keys=True))
+                print(
+                    json.dumps(
+                        {"status": "already_complete", "summary": summary.__dict__},
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
                 return 0
             if not failed:
-                print(json.dumps({"status": "blocked", "summary": summary.__dict__}, indent=2, sort_keys=True))
+                print(
+                    json.dumps(
+                        {"status": "blocked", "summary": summary.__dict__},
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
                 return 1
             phase = f"retry_{round_idx}"
             run_phase(args, args.condition, args.rep, phase, failed, [], cfg=cfg)
@@ -394,7 +486,13 @@ def handle_status(args: argparse.Namespace) -> int:
     env = runtime_env(args.shared_root, args.condition, args.rep)
     cfg = load_cfg(args.config, env)
     failed, summary = check_failed_shards(cfg)
-    print(json.dumps({"summary": summary.__dict__, "retryable_shards": failed}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {"summary": summary.__dict__, "retryable_shards": failed},
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return status_exit_code(failed, summary)
 
 

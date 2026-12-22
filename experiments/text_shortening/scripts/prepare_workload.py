@@ -57,11 +57,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def resolved_revision(repo_id: str, repo_type: str, revision: Optional[str]) -> Optional[str]:
+def resolved_revision(
+    repo_id: str, repo_type: str, revision: Optional[str]
+) -> Optional[str]:
     try:
         from huggingface_hub import HfApi
 
-        info = HfApi().repo_info(repo_id=repo_id, repo_type=repo_type, revision=revision)
+        info = HfApi().repo_info(
+            repo_id=repo_id, repo_type=repo_type, revision=revision
+        )
         return getattr(info, "sha", None)
     except Exception:
         return revision
@@ -131,7 +135,9 @@ def main() -> None:
             {
                 "stable_id": stable_id,
                 "source_index": source_index,
-                "source_id": source_id if isinstance(source_id, str) else str(source_id),
+                "source_id": source_id
+                if isinstance(source_id, str)
+                else str(source_id),
                 "prompt_text": prompt_text,
                 "prompt_sha256": prompt_sha,
                 "dataset": args.dataset,
@@ -176,7 +182,9 @@ def main() -> None:
         "workload_sha256": sha256_file(workload_path),
         "warmup_jsonl": str(warmup_path),
     }
-    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
+    (output_dir / "metadata.json").write_text(
+        json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8"
+    )
     print(json.dumps(metadata, indent=2, sort_keys=True))
 
 

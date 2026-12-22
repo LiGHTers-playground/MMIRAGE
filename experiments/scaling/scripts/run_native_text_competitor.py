@@ -40,7 +40,13 @@ FRAMEWORK_BACKENDS = {
 }
 
 OUTPUT_CONTRACT = {
-    "required_fields": ["stable_id", "source_index", "prompt_sha256", "prompt_text", "answer"],
+    "required_fields": [
+        "stable_id",
+        "source_index",
+        "prompt_sha256",
+        "prompt_text",
+        "answer",
+    ],
     "row_order": "must_match_input_order",
     "validation": [
         "processed_rows_equals_input_rows",
@@ -54,7 +60,11 @@ OUTPUT_CONTRACT = {
 
 def parse_args(framework_override: str | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", choices=sorted(FRAMEWORK_BACKENDS), required=framework_override is None)
+    parser.add_argument(
+        "--framework",
+        choices=sorted(FRAMEWORK_BACKENDS),
+        required=framework_override is None,
+    )
     parser.add_argument("--workload-jsonl", required=True)
     parser.add_argument("--output-root", required=True)
     parser.add_argument("--gpu-count", type=int, required=True)
@@ -63,12 +73,35 @@ def parse_args(framework_override: str | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default="Qwen/Qwen3-4B")
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-new-tokens", type=int, default=256)
-    parser.add_argument("--concurrency", type=int, default=32, help="Generation batch size per shard worker.")
-    parser.add_argument("--prompt-style", choices=["rewrite", "raw", "summarize"], default="rewrite")
-    parser.add_argument("--worker-python", default=None, help="Python interpreter for shard workers (default: this interpreter).")
-    parser.add_argument("--aggregate-only", action="store_true", help="Only re-aggregate an existing output root.")
-    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing repetition run directories.")
-    parser.add_argument("--dry-run", action="store_true", help="Print the manifest and exit without running.")
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=32,
+        help="Generation batch size per shard worker.",
+    )
+    parser.add_argument(
+        "--prompt-style", choices=["rewrite", "raw", "summarize"], default="rewrite"
+    )
+    parser.add_argument(
+        "--worker-python",
+        default=None,
+        help="Python interpreter for shard workers (default: this interpreter).",
+    )
+    parser.add_argument(
+        "--aggregate-only",
+        action="store_true",
+        help="Only re-aggregate an existing output root.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Overwrite existing repetition run directories.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the manifest and exit without running.",
+    )
     parser.add_argument(
         "--allow-unimplemented",
         action="store_true",
@@ -91,7 +124,9 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def shard_ranges(total_rows: int, shards: int) -> list[dict[str, int]]:
@@ -99,7 +134,14 @@ def shard_ranges(total_rows: int, shards: int) -> list[dict[str, int]]:
     for shard_id in range(shards):
         start = (total_rows * shard_id) // shards
         end = (total_rows * (shard_id + 1)) // shards
-        ranges.append({"shard_id": shard_id, "start_row": start, "end_row": end, "rows": end - start})
+        ranges.append(
+            {
+                "shard_id": shard_id,
+                "start_row": start,
+                "end_row": end,
+                "rows": end - start,
+            }
+        )
     return ranges
 
 
@@ -116,11 +158,16 @@ def build_manifest(args: argparse.Namespace, planned_only: bool) -> dict[str, An
         "framework": args.framework,
         "native_backend": FRAMEWORK_BACKENDS[args.framework],
         "native_mode": True,
-        "execution_status": "planned_native_run_not_executed" if planned_only else "implemented_and_runnable",
+        "execution_status": "planned_native_run_not_executed"
+        if planned_only
+        else "implemented_and_runnable",
         "workload_jsonl": str(workload),
         "input_rows": rows,
         "model": args.model,
-        "decoding": {"temperature": args.temperature, "max_new_tokens": args.max_new_tokens},
+        "decoding": {
+            "temperature": args.temperature,
+            "max_new_tokens": args.max_new_tokens,
+        },
         "gpu_count": args.gpu_count,
         "visible_gpus": gpu_ids[: args.gpu_count],
         "repetitions": args.repetitions,
@@ -131,7 +178,9 @@ def build_manifest(args: argparse.Namespace, planned_only: bool) -> dict[str, An
     }
 
 
-def write_rep_inputs(run_dir: Path, rows: list[dict[str, Any]], gpu_count: int) -> list[Path]:
+def write_rep_inputs(
+    run_dir: Path, rows: list[dict[str, Any]], gpu_count: int
+) -> list[Path]:
     paths = []
     for spec in shard_ranges(len(rows), gpu_count):
         input_path = run_dir / "state" / f"shard_{spec['shard_id']}" / "input.jsonl"
@@ -143,14 +192,18 @@ def write_rep_inputs(run_dir: Path, rows: list[dict[str, Any]], gpu_count: int) 
     return paths
 
 
-def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str]) -> dict[str, Any]:
+def launch_and_wait(
+    args: argparse.Namespace, run_dir: Path, gpu_ids: list[str]
+) -> dict[str, Any]:
     worker_python = args.worker_python or sys.executable
     logs_dir = run_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     existing_pythonpath = env.get("PYTHONPATH")
     env["PYTHONPATH"] = (
-        f"{PROJECT_ROOT}{os.pathsep}{SHARED_DIR}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else f"{PROJECT_ROOT}{os.pathsep}{SHARED_DIR}"
+        f"{PROJECT_ROOT}{os.pathsep}{SHARED_DIR}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else f"{PROJECT_ROOT}{os.pathsep}{SHARED_DIR}"
     )
 
     started = time.perf_counter()
@@ -191,7 +244,13 @@ def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str])
             stderr=subprocess.STDOUT,
         )
         processes.append(
-            {"process": process, "log_handle": log_handle, "log_path": log_path, "shard_id": shard_id, "gpu_id": gpu_id}
+            {
+                "process": process,
+                "log_handle": log_handle,
+                "log_path": log_path,
+                "shard_id": shard_id,
+                "gpu_id": gpu_id,
+            }
         )
 
     failures = []
@@ -199,7 +258,14 @@ def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str])
         for item in processes:
             returncode = item["process"].wait()
             if returncode != 0:
-                failures.append({"shard_id": item["shard_id"], "gpu_id": item["gpu_id"], "returncode": returncode, "log": str(item["log_path"])})
+                failures.append(
+                    {
+                        "shard_id": item["shard_id"],
+                        "gpu_id": item["gpu_id"],
+                        "returncode": returncode,
+                        "log": str(item["log_path"]),
+                    }
+                )
     except KeyboardInterrupt:
         for item in processes:
             if item["process"].poll() is None:
@@ -212,7 +278,9 @@ def launch_and_wait(args: argparse.Namespace, run_dir: Path, gpu_ids: list[str])
     return {"wall_seconds": wall_seconds, "failures": failures}
 
 
-def merge_shard_outputs(run_dir: Path, input_rows: list[dict[str, Any]], gpu_count: int) -> list[dict[str, Any]]:
+def merge_shard_outputs(
+    run_dir: Path, input_rows: list[dict[str, Any]], gpu_count: int
+) -> list[dict[str, Any]]:
     output_rows = []
     for shard_id in range(gpu_count):
         output_path = run_dir / "state" / f"shard_{shard_id}" / "output.jsonl"
@@ -227,16 +295,22 @@ def merge_shard_outputs(run_dir: Path, input_rows: list[dict[str, Any]], gpu_cou
     return output_rows
 
 
-def validate_output(input_rows: list[dict[str, Any]], output_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def validate_output(
+    input_rows: list[dict[str, Any]], output_rows: list[dict[str, Any]]
+) -> dict[str, Any]:
     from experiments._shared.native_frameworks import validate_contract
 
-    return validate_contract(input_rows, output_rows, required_fields=OUTPUT_CONTRACT["required_fields"])
+    return validate_contract(
+        input_rows, output_rows, required_fields=OUTPUT_CONTRACT["required_fields"]
+    )
 
 
 def environment_metadata(args: argparse.Namespace) -> dict[str, Any]:
     def command_output(command: list[str]) -> str | None:
         try:
-            result = subprocess.run(command, text=True, capture_output=True, timeout=30, check=False)
+            result = subprocess.run(
+                command, text=True, capture_output=True, timeout=30, check=False
+            )
             if result.returncode == 0:
                 return result.stdout.strip()
             return (result.stderr.strip() or result.stdout.strip()) or None
@@ -249,7 +323,10 @@ def environment_metadata(args: argparse.Namespace) -> dict[str, Any]:
         "native_mode": True,
         "framework": args.framework,
         "model": args.model,
-        "decoding": {"temperature": args.temperature, "max_new_tokens": args.max_new_tokens},
+        "decoding": {
+            "temperature": args.temperature,
+            "max_new_tokens": args.max_new_tokens,
+        },
         "git_commit": command_output(["git", "rev-parse", "HEAD"]),
         "git_status_short": command_output(["git", "status", "--short"]),
         "python": sys.version.replace("\n", " "),
@@ -261,13 +338,17 @@ def run_repetitions(args: argparse.Namespace, output_root: Path) -> None:
 
     workload = Path(args.workload_jsonl)
     input_rows = read_jsonl(workload)
-    gpu_ids = [item.strip() for item in args.visible_gpus.split(",") if item.strip()][: args.gpu_count]
+    gpu_ids = [item.strip() for item in args.visible_gpus.split(",") if item.strip()][
+        : args.gpu_count
+    ]
 
     for repetition in range(1, args.repetitions + 1):
         run_dir = output_root / "runs" / f"gpu_{args.gpu_count}" / f"rep_{repetition}"
         if run_dir.exists() and any(run_dir.iterdir()):
             if not args.overwrite:
-                raise SystemExit(f"Run directory already exists: {run_dir} (pass --overwrite to replace it)")
+                raise SystemExit(
+                    f"Run directory already exists: {run_dir} (pass --overwrite to replace it)"
+                )
             shutil.rmtree(run_dir)
         write_rep_inputs(run_dir, input_rows, args.gpu_count)
         from experiments._shared.gpu_energy import GpuEnergyMeter
@@ -276,16 +357,27 @@ def run_repetitions(args: argparse.Namespace, output_root: Path) -> None:
             result = launch_and_wait(args, run_dir, gpu_ids)
         if result["failures"]:
             for failure in result["failures"]:
-                print(f"[{args.framework}] shard {failure['shard_id']} on GPU {failure['gpu_id']} failed with rc={failure['returncode']}: {failure['log']}", file=sys.stderr)
-            raise SystemExit(f"{len(result['failures'])} shard worker(s) failed for {args.framework} gpu={args.gpu_count} rep={repetition}")
+                print(
+                    f"[{args.framework}] shard {failure['shard_id']} on GPU {failure['gpu_id']} failed with rc={failure['returncode']}: {failure['log']}",
+                    file=sys.stderr,
+                )
+            raise SystemExit(
+                f"{len(result['failures'])} shard worker(s) failed for {args.framework} gpu={args.gpu_count} rep={repetition}"
+            )
 
         merged = merge_shard_outputs(run_dir, input_rows, args.gpu_count)
         validation = validate_output(input_rows, merged)
         write_json(run_dir / "validation.json", validation)
-        aggregate_repetition(run_dir, args.gpu_count, repetition, result["wall_seconds"])
-        print(f"[{args.framework}] gpu={args.gpu_count} rep={repetition} wall={result['wall_seconds']:.2f}s rows={len(merged)} validation={'PASS' if validation['valid'] else 'FAIL'}")
+        aggregate_repetition(
+            run_dir, args.gpu_count, repetition, result["wall_seconds"]
+        )
+        print(
+            f"[{args.framework}] gpu={args.gpu_count} rep={repetition} wall={result['wall_seconds']:.2f}s rows={len(merged)} validation={'PASS' if validation['valid'] else 'FAIL'}"
+        )
         if not validation["valid"]:
-            raise SystemExit(f"Output contract validation failed for {args.framework} gpu={args.gpu_count} rep={repetition}: {json.dumps(validation['checks'])}")
+            raise SystemExit(
+                f"Output contract validation failed for {args.framework} gpu={args.gpu_count} rep={repetition}: {json.dumps(validation['checks'])}"
+            )
 
     write_all_outputs(output_root, environment_metadata(args))
 
@@ -296,8 +388,12 @@ def main(framework_override: str | None = None) -> None:
     output_root = Path(args.output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     manifest = build_manifest(args, planned_only=planned_only)
-    manifest_path = output_root / f"{args.framework}_gpu{args.gpu_count}_native_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    manifest_path = (
+        output_root / f"{args.framework}_gpu{args.gpu_count}_native_manifest.json"
+    )
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     print(json.dumps(manifest, indent=2, sort_keys=True))
     if planned_only:
         return

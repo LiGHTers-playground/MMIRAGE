@@ -55,7 +55,15 @@ def main() -> None:
 
     cfg = load_mmirage_config(args.config)
     state_dir = shard_state_dir(args.shard_id, cfg.loading_params.get_state_root())
-    command = [sys.executable, "-m", "mmirage.runtime.shard_worker", "--config", args.config, "--shard-id", str(args.shard_id)]
+    command = [
+        sys.executable,
+        "-m",
+        "mmirage.runtime.shard_worker",
+        "--config",
+        args.config,
+        "--shard-id",
+        str(args.shard_id),
+    ]
     child = subprocess.Popen(command, env=os.environ.copy())
     terminated_by_wrapper = False
 
