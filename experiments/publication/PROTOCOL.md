@@ -48,7 +48,7 @@ audit recounts all paths with the tokenizer.
   processed rows of the run (all runs processed every row). Mean power = energy / wall time.
   Speedup and efficiency are relative to the same framework's one-GPU mean.
 
-## Setup 1: endpoint overhead (`sglang_overhead/`)
+## Setup 1: endpoint overhead, RQ1 (`sglang_overhead/`)
 
 s1K-1.1 (revision `96c411f1fe4c`) questions, rendered once with the Qwen3 chat template with
 thinking disabled; 250, 500 and 1,000 measured prompts. The 16 warm-up prompts are the next 16
@@ -62,17 +62,18 @@ repetition.
 Throughput loss is `1 - R` and wall-time overhead `1/R - 1`, with `R` the ratio of MMIRAGE's to
 the raw client's throughput.
 
-## Setup 2: scaling (`scaling/`)
+## Setup 2: scaling, RQ1 (`scaling/`)
 
-5,430 UltraChat-200k rows (revision `8049631c405a`, sampled with seed 20260813), rewritten into
+5,430 UltraChat-200k rows (revision `8049631c405a`; train split shuffled with seed 20260813, then
+the first 5,430 rows with distinct prompts), rewritten into
 a 4–6-sentence assistant response; temperature 0, at most 256 tokens. 1, 2 and 4 GPUs on GPU 0,
 GPUs 0–1 and GPUs 0–3, on H100 and on A100. Direct SGLang is a complete runner around the same
 engine as MMIRAGE. DataTrove and NeMo Curator use vLLM, so their differences from MMIRAGE mix
 engine and integration.
 
-## Setup 3: recovery (`recovery/`)
+## Setup 3: recovery, RQ2 (`recovery/`)
 
-The first 4,000 rows of the Setup 2 sampling, in 16 shards of 250 rows, run in waves of four
+The first 4,000 rows of the Setup 2 workload, in 16 shards of 250 rows, run in waves of four
 shards, one per GPU, on four H100. In each wave that holds a target shard, `run_local.py` waits until the target shard
 has marked itself running, waits 30 s more, then sends it SIGTERM: shard 3 (one failure), or
 shards 1, 5, 9 and 13, all on GPU 1 (four failures).
@@ -86,14 +87,18 @@ each. Direct SGLang, DataTrove, NeMo Curator and Ray Data LLM ran the one- and f
 conditions under the same controller, which defines the shards for them; the paper does not
 compare their recovery. A full restart was not measured.
 
-## Setup 4: other tasks (`text_shortening/`, `vlm_enrichment/`)
+## Setup 4: other tasks and accelerators, RQ3 (`text_shortening/`, `vlm_enrichment/`)
 
-- Text shortening: 9,471 CNN/DailyMail 3.0.0 articles, two-to-three-sentence summaries,
-  at most 128 tokens. MMIRAGE, DataTrove, NeMo Curator.
+- Text shortening: 9,471 CNN/DailyMail 3.0.0 articles (train split shuffled with seed 20260813,
+  then the first 9,471 with distinct prompts), two-to-three-sentence summaries, at most 128
+  tokens. MMIRAGE, DataTrove, NeMo Curator.
 - VLM: 200 rows of MedTrinity-25M `25M_demo` (train split, revision `89e5c684`), the first
   unique sample ids after a shuffle with seed 20260813, with their images.
   `Qwen/Qwen3-VL-4B-Instruct`, temperature 0, top-p 1, at most 1,024 tokens; the prompt asks to
-  reformat the caption in markdown, and the image is sent with it. MMIRAGE, Direct SGLang,
+  reformat the caption in markdown. Every path sends the image with the prompt: MMIRAGE attaches
+  each `type: image` input to the engine request even when the prompt does not name it, and the
+  other paths send it as an OpenAI-style `image_url` part. All paths use the model's own chat
+  template. MMIRAGE, Direct SGLang,
   DataTrove, NeMo Curator. `checks/vlm_diag.json` records a check on ten rows: sent
   with the image, the prompt has 258 more tokens than without it, on both engines.
 

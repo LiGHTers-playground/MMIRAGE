@@ -16,10 +16,10 @@ from. You can reproduce at two levels:
 
 | Paper | Directory | What runs |
 |---|---|---|
-| Setup 1: endpoint overhead | `experiments/sglang_overhead/` | raw SGLang client vs MMIRAGE (and NeMo Data Designer on A100) against a fresh SGLang server, 1 GPU, 250/500/1,000 s1K-1.1 prompts |
-| Setup 2: scaling | `experiments/scaling/` | UltraChat rewriting with MMIRAGE, Direct SGLang, DataTrove, NeMo Curator on 1, 2, 4 GPUs |
-| Setup 3: recovery | `experiments/recovery/` | 4,000 UltraChat rows in 16 shards; kill 1 or 4 shards, retry the incomplete ones |
-| Setup 4: other tasks | `experiments/text_shortening/`, `experiments/vlm_enrichment/` | CNN/DailyMail summaries (9,471 rows) and MedTrinity VLM reformatting (200 rows) on 4 GPUs |
+| Setup 1: endpoint overhead (RQ1) | `experiments/sglang_overhead/` | raw SGLang client vs MMIRAGE (and NeMo Data Designer on A100) against a fresh SGLang server, 1 GPU, 250/500/1,000 s1K-1.1 prompts |
+| Setup 2: scaling (RQ1) | `experiments/scaling/` | UltraChat rewriting with MMIRAGE, Direct SGLang, DataTrove, NeMo Curator on 1, 2, 4 GPUs |
+| Setup 3: recovery (RQ2) | `experiments/recovery/` | 4,000 UltraChat rows in 16 shards; kill 1 or 4 shards, retry the incomplete ones |
+| Setup 4: other tasks and accelerators (RQ3) | `experiments/text_shortening/`, `experiments/vlm_enrichment/` | CNN/DailyMail summaries (9,471 rows) and MedTrinity VLM reformatting (200 rows) on 4 H100 and 4 A100 |
 
 Shared code is in `experiments/_shared/` (GPU energy meter, statistics, the competitor runners)
 and `experiments/publication/` (drivers, orchestration, analysis, output checks, lockfiles).
