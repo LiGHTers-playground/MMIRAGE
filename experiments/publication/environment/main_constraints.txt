@@ -1,2 +1,0 @@
-# Versions recorded by the paper's runs in the main environment and not pinned by pyproject.toml.
-torch==2.9.1

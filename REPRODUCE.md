@@ -270,7 +270,7 @@ step 4.
 ```bash
 # On the A100 node, in ~/mmirage-repro/mmirage-rerun, with .venv activated:
 uv venv -p 3.12 .venv-data_designer
-uv pip install -p .venv-data_designer/bin/python data-designer==1.2.0 transformers
+uv pip install -p .venv-data_designer/bin/python -r experiments/publication/environment/data_designer_uv_lock.txt
 
 B=experiments/sglang_overhead
 REV=$(python -c 'import json; print(json.load(open("experiments/scaling/workload/publication_manifest.json"))["models"]["Qwen/Qwen3-4B"])')
